@@ -1,0 +1,513 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../app/theme.dart';
+import '../data/csr_models.dart';
+import '../data/csr_repository.dart';
+import 'chat_panel.dart';
+import 'client_details.dart';
+import 'client_list.dart';
+import 'csr_widgets.dart';
+import 'notification_bell.dart';
+
+/// Everything the page shares: live orders, chats, clients and offers.
+class CsrData {
+  const CsrData({
+    required this.orders,
+    required this.conversations,
+    required this.clients,
+    required this.loaded,
+    this.offers = const [],
+    this.services = const [],
+    this.quickReplies = const [],
+  });
+
+  final List<CsrOrder> orders;
+  final List<CsrConversation> conversations;
+  final Map<String, CsrClient> clients;
+  final List<ChatOffer> offers;
+  final List<CsrService> services;
+  final List<QuickReply> quickReplies;
+  final bool loaded;
+
+  CsrClient client(String uid) => clients[uid] ?? CsrClient.unknown(uid);
+
+  /// A chat's name in lists: the client, then the order number in curly
+  /// braces, e.g. "Zainab Abbas {#A1B2C3}".
+  String chatLabel(CsrConversation chat) {
+    final name = client(chat.userId).name;
+    final number =
+        order(chat.orderId)?.order.number ??
+        (chat.orderId.isEmpty
+            ? null
+            : '#${(chat.orderId.length > 6 ? chat.orderId.substring(chat.orderId.length - 6) : chat.orderId).toUpperCase()}');
+    return number == null ? name : '$name {$number}';
+  }
+
+  /// An order's client with the order number, e.g. "Zainab {#A1B2C3}".
+  String orderLabel(CsrOrder order) =>
+      '${client(order.userId).name} {${order.order.number}}';
+
+  int get unreadChats =>
+      conversations.where((chat) => chat.unreadForTeam > 0).length;
+
+  CsrOrder? order(String id) {
+    for (final order in orders) {
+      if (order.id == id) return order;
+    }
+    return null;
+  }
+
+  ChatOffer? offer(String id) {
+    for (final offer in offers) {
+      if (offer.id == id) return offer;
+    }
+    return null;
+  }
+
+  /// A client's chats, latest first.
+  List<CsrConversation> chatsOf(String uid) => [
+    for (final chat in conversations)
+      if (chat.userId == uid) chat,
+  ];
+
+  /// Everyone with a profile, an order or a chat.
+  List<CsrClient> get allClients {
+    final ids = {
+      ...clients.keys,
+      for (final order in orders) order.userId,
+      for (final chat in conversations) chat.userId,
+    }..remove('');
+    final list = [for (final id in ids) client(id)]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return list;
+  }
+
+  /// What the bell shows: chats with unread messages and offers the client
+  /// answered that the team has not looked at yet, newest first.
+  List<TeamNotice> get notices {
+    final list = <TeamNotice>[
+      for (final chat in conversations)
+        if (chat.unreadForTeam > 0)
+          TeamNotice(
+            id: 'chat-${chat.id}',
+            userId: chat.userId,
+            conversationId: chat.id,
+            title:
+                '${client(chat.userId).name} sent '
+                '${chat.unreadForTeam == 1 ? 'a message' : '${chat.unreadForTeam} messages'}',
+            body: chat.lastMessage,
+            at: chat.lastMessageAt ?? DateTime.now(),
+          ),
+      for (final offer in offers)
+        if (!offer.teamSeen &&
+            (offer.status == OfferStatus.accepted ||
+                offer.status == OfferStatus.declined))
+          TeamNotice(
+            id: 'offer-${offer.id}',
+            userId: offer.userId,
+            conversationId: offer.conversationId,
+            title:
+                '${client(offer.userId).name} '
+                '${offer.status == OfferStatus.accepted ? 'accepted' : 'declined'} '
+                'your offer',
+            body: '${offer.serviceTitle} · ${offer.priceLabel}',
+            at: offer.respondedAt ?? offer.createdAt,
+            offer: offer,
+          ),
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    return list;
+  }
+}
+
+/// The whole dashboard on one page: clients on the left, the open chat in
+/// the middle and the client's details on the right.
+class CsrShell extends StatefulWidget {
+  const CsrShell({
+    required this.member,
+    required this.repository,
+    required this.onSignOut,
+    super.key,
+  });
+
+  final CsrMember member;
+  final CsrRepository repository;
+  final Future<void> Function() onSignOut;
+
+  @override
+  State<CsrShell> createState() => _CsrShellState();
+}
+
+class _CsrShellState extends State<CsrShell> {
+  String? _client;
+  String? _chat;
+
+  /// Medium screens hide the details until asked for.
+  bool _detailsOpen = false;
+
+  List<CsrOrder> _orders = const [];
+  List<CsrConversation> _conversations = const [];
+  Map<String, CsrClient> _clients = const {};
+  List<ChatOffer> _offers = const [];
+  List<CsrService> _services = const [];
+  List<QuickReply> _quickReplies = const [];
+  final _loaded = <String>{};
+  String? _error;
+  final _subscriptions = <StreamSubscription<Object?>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    final repository = widget.repository;
+    void failed(Object error) {
+      if (mounted) {
+        setState(
+          () => _error =
+              'Could not load live data. Check that this account has CSR '
+              'access and the internet is on.',
+        );
+      }
+    }
+
+    void quiet(Object _) {}
+
+    _subscriptions
+      ..add(
+        repository.orders().listen(
+          (orders) => setState(() {
+            _orders = orders;
+            _loaded.add('orders');
+          }),
+          onError: failed,
+        ),
+      )
+      ..add(
+        repository.conversations().listen(
+          (list) => setState(() {
+            _conversations = list;
+            _loaded.add('chats');
+          }),
+          onError: failed,
+        ),
+      )
+      ..add(
+        repository.clients().listen(
+          (clients) => setState(() => _clients = clients),
+          onError: quiet,
+        ),
+      )
+      ..add(
+        repository.offers().listen(
+          (offers) => setState(() => _offers = offers),
+          onError: quiet,
+        ),
+      )
+      ..add(
+        repository.services().listen(
+          (services) => setState(() => _services = services),
+          onError: quiet,
+        ),
+      )
+      ..add(
+        repository.quickReplies().listen(
+          (replies) => setState(() => _quickReplies = replies),
+          onError: quiet,
+        ),
+      );
+  }
+
+  @override
+  void dispose() {
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    super.dispose();
+  }
+
+  CsrData get _data => CsrData(
+    orders: _orders,
+    conversations: _conversations,
+    clients: _clients,
+    offers: _offers,
+    services: _services,
+    quickReplies: _quickReplies,
+    loaded: _loaded.length >= 2,
+  );
+
+  /// Opens a client: the chosen chat, else their latest chat with unread
+  /// messages, else their latest chat. All of the client's chats count as
+  /// read then, so their number goes from the list and the bell.
+  void _openClient(String uid, {String? chat}) {
+    final chats = _data.chatsOf(uid);
+    final unread = chats.where((c) => c.unreadForTeam > 0).firstOrNull;
+    setState(() {
+      _client = uid;
+      _chat = chat ?? unread?.id ?? chats.firstOrNull?.id;
+    });
+    for (final c in chats) {
+      if (c.unreadForTeam > 0) {
+        unawaited(widget.repository.markRead(c.id).catchError((_) {}));
+      }
+    }
+  }
+
+  Future<void> _openNotice(TeamNotice notice) async {
+    _openClient(notice.userId, chat: notice.conversationId);
+    final offer = notice.offer;
+    if (offer != null) {
+      try {
+        await widget.repository.markOfferSeen(offer);
+      } on Exception {
+        // The bell keeps it until next time.
+      }
+    }
+  }
+
+  Future<void> _setStatus(CsrOrder order, OrderStatus status) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.repository.setStatus(order, status);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '${order.order.number} is now ${status.label}. '
+            'The client has been notified.',
+          ),
+        ),
+      );
+    } on Exception {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not change the status.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = _data;
+    final width = MediaQuery.sizeOf(context).width;
+    final phone = width < 760;
+    final detailsColumn = width >= 1180;
+    final client = _client == null ? null : data.client(_client!);
+    final chats = _client == null
+        ? const <CsrConversation>[]
+        : data.chatsOf(_client!);
+    final chat =
+        chats.where((c) => c.id == _chat).firstOrNull ?? chats.firstOrNull;
+
+    final list = ClientList(
+      data: data,
+      selected: _client,
+      onSelect: (uid) => _openClient(uid),
+    );
+    final details = client == null
+        ? null
+        : ClientDetails(
+            key: ValueKey('details-${client.uid}'),
+            client: client,
+            data: data,
+            onSetStatus: _setStatus,
+            onClose: detailsColumn
+                ? null
+                : () => setState(() => _detailsOpen = false),
+          );
+    final Widget middle;
+    if (client == null) {
+      middle = const _Empty(
+        icon: Icons.forum_outlined,
+        text: 'Choose a client to open their chat.',
+      );
+    } else if (chat == null) {
+      middle = _Empty(
+        icon: Icons.chat_bubble_outline,
+        text:
+            '${client.name} has no chat yet. A chat starts when they order '
+            'a service in the app.',
+      );
+    } else {
+      middle = ChatThread(
+        key: ValueKey(chat.id),
+        chat: chat,
+        chats: chats,
+        data: data,
+        repository: widget.repository,
+        onSwitchChat: (id) => setState(() => _chat = id),
+        onBack: phone ? () => setState(() => _client = null) : null,
+        onShowDetails: detailsColumn
+            ? null
+            : () => setState(() => _detailsOpen = true),
+      );
+    }
+
+    final Widget body;
+    if (!data.loaded && _error == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (phone) {
+      body = client == null
+          ? list
+          : (_detailsOpen && details != null ? details : middle);
+    } else {
+      body = Row(
+        children: [
+          SizedBox(width: width >= 1000 ? 330 : 290, child: list),
+          const VerticalDivider(width: 1, color: Color(0xFFEDE8F8)),
+          Expanded(child: middle),
+          if (details != null && (detailsColumn || _detailsOpen)) ...[
+            const VerticalDivider(width: 1, color: Color(0xFFEDE8F8)),
+            SizedBox(width: 330, child: details),
+          ],
+        ],
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F4FB),
+      body: SafeArea(
+        child: Column(
+          children: [
+            _TopBar(
+              member: widget.member,
+              notices: data.notices,
+              onOpenNotice: _openNotice,
+              onSignOut: widget.onSignOut,
+            ),
+            if (_error != null)
+              MaterialBanner(
+                content: Text(_error!),
+                actions: [
+                  TextButton(
+                    onPressed: () => setState(() => _error = null),
+                    child: const Text('Dismiss'),
+                  ),
+                ],
+              ),
+            Expanded(child: body),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Empty extends StatelessWidget {
+  const _Empty({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: ClicksoneColors.purpleSoft,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Icon(icon, size: 34, color: ClicksoneColors.purple),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: ClicksoneColors.mutedText,
+              fontSize: 15,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.member,
+    required this.notices,
+    required this.onOpenNotice,
+    required this.onSignOut,
+  });
+
+  final CsrMember member;
+  final List<TeamNotice> notices;
+  final ValueChanged<TeamNotice> onOpenNotice;
+  final Future<void> Function() onSignOut;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(20, 10, 12, 10),
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      border: Border(bottom: BorderSide(color: Color(0xFFEDE8F8))),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.asset(
+                  'assets/brand/clicksone-emblem.png',
+                  width: 36,
+                  height: 36,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Flexible(
+                child: Text(
+                  'Clicksone CSR',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+        NotificationBell(notices: notices, onOpen: onOpenNotice),
+        const SizedBox(width: 6),
+        Tooltip(
+          message: member.email,
+          child: Avatar(
+            CsrClient(uid: member.uid, name: member.name),
+            size: 32,
+          ),
+        ),
+        if (MediaQuery.sizeOf(context).width >= 600) ...[
+          const SizedBox(width: 10),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                member.name,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const Text(
+                'Customer support',
+                style: TextStyle(
+                  color: ClicksoneColors.mutedText,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(width: 6),
+        IconButton(
+          key: const ValueKey('csr-sign-out'),
+          tooltip: 'Sign out',
+          onPressed: onSignOut,
+          icon: const Icon(Icons.logout),
+        ),
+      ],
+    ),
+  );
+}
