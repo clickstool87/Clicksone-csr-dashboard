@@ -115,6 +115,26 @@ class DemoCsrRepository implements CsrRepository {
     _changed.add(null);
   }
 
+  /// Adds an order, for tests that need one in a certain state.
+  void addOrder(CsrOrder order) {
+    _orders.insert(0, order);
+    _changed.add(null);
+  }
+
+  @override
+  Future<void> markPaid(CsrOrder order) async {
+    final index = _orders.indexWhere((item) => item.id == order.id);
+    _orders[index] = CsrOrder(
+      order: order.order.copyWith(
+        status: OrderStatus.inProgress,
+        paymentStatus: 'paid',
+        paidAt: DateTime.now(),
+      ),
+      userId: order.userId,
+    );
+    _changed.add(null);
+  }
+
   @override
   Future<void> sendAttachment(
     CsrConversation conversation, {

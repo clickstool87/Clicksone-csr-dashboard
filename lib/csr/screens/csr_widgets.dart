@@ -56,6 +56,15 @@ class StatusMenu extends StatelessWidget {
   final CsrOrder order;
   final ValueChanged<OrderStatus> onChanged;
 
+  /// An order awaiting payment starts with "Mark as paid", so here it can
+  /// only be cancelled; other orders never go back to awaiting payment.
+  List<OrderStatus> get _choices => order.order.awaitsPayment
+      ? const [OrderStatus.awaitingPayment, OrderStatus.cancelled]
+      : [
+          for (final status in OrderStatus.values)
+            if (status != OrderStatus.awaitingPayment) status,
+        ];
+
   @override
   Widget build(BuildContext context) => PopupMenuButton<OrderStatus>(
     key: ValueKey('status-${order.id}'),
@@ -64,18 +73,16 @@ class StatusMenu extends StatelessWidget {
       if (status != order.order.status) onChanged(status);
     },
     itemBuilder: (context) => [
-      for (final status in OrderStatus.values)
+      for (final status in _choices)
         PopupMenuItem(
           value: status,
           child: Row(
             children: [
               Icon(Icons.circle, size: 10, color: status.color),
               const SizedBox(width: 10),
-              Text(status.label),
-              if (status == order.order.status) ...[
-                const Spacer(),
+              Expanded(child: Text(status.label)),
+              if (status == order.order.status)
                 const Icon(Icons.check, size: 18),
-              ],
             ],
           ),
         ),

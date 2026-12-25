@@ -21,6 +21,10 @@ abstract class CsrRepository {
   /// Moves an order along and tells the client in their app.
   Future<void> setStatus(CsrOrder order, OrderStatus status);
 
+  /// The client's payment for a custom offer's order has arrived: the order
+  /// starts and the client is told.
+  Future<void> markPaid(CsrOrder order);
+
   /// Replies in a chat as "Clicks Team" and tells the client.
   Future<void> reply(CsrConversation conversation, String text);
 
@@ -205,6 +209,38 @@ class FirestoreCsrRepository implements CsrRepository {
         },
       );
     await batch.commit();
+  }
+
+  @override
+  Future<void> markPaid(CsrOrder order) {
+    final batch = db.batch()
+      ..update(db.collection('orders').doc(order.id), {
+        'status': OrderStatus.inProgress.value,
+        'paymentStatus': 'paid',
+        'paidAt': FieldValue.serverTimestamp(),
+        'paymentConfirmedBy': member.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      })
+      ..set(
+        db
+            .collection('users')
+            .doc(order.userId)
+            .collection('notifications')
+            .doc(),
+        {
+          'type': 'order',
+          'title': 'Payment received',
+          'body':
+              'We received ${order.order.formattedPrice} for your '
+              '${order.order.serviceTitle} order ${order.order.number}. '
+              'The Clicks Team is working on it.',
+          'orderId': order.id,
+          'conversationId': order.order.conversationId ?? '',
+          'read': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        },
+      );
+    return batch.commit();
   }
 
   @override

@@ -116,6 +116,19 @@ class CsrData {
             at: offer.respondedAt ?? offer.createdAt,
             offer: offer,
           ),
+      for (final order in orders)
+        if (order.order.paymentRequested)
+          TeamNotice(
+            id: 'payment-${order.id}',
+            userId: order.userId,
+            conversationId: order.order.conversationId,
+            title: '${client(order.userId).name} wants to pay',
+            body:
+                '${order.order.serviceTitle} · ${order.order.formattedPrice}. '
+                'Send the payment details in the chat.',
+            at: order.order.paymentRequestedAt ?? order.order.createdAt,
+            payment: true,
+          ),
     ]..sort((a, b) => b.at.compareTo(a.at));
     return list;
   }
@@ -264,6 +277,48 @@ class _CsrShellState extends State<CsrShell> {
     }
   }
 
+  Future<void> _markPaid(CsrOrder order) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Mark as paid?'),
+        content: Text(
+          'Only do this once ${order.order.formattedPrice} for '
+          '${order.order.serviceTitle} (${order.order.number}) has arrived. '
+          'The order starts and the client is told.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Not yet'),
+          ),
+          FilledButton(
+            key: const ValueKey('mark-paid-confirm'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Payment arrived'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    try {
+      await widget.repository.markPaid(order);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '${order.order.number} is paid and in progress. '
+            'The client has been notified.',
+          ),
+        ),
+      );
+    } on Exception {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not mark the order as paid.')),
+      );
+    }
+  }
+
   Future<void> _setStatus(CsrOrder order, OrderStatus status) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -308,6 +363,7 @@ class _CsrShellState extends State<CsrShell> {
             client: client,
             data: data,
             onSetStatus: _setStatus,
+            onMarkPaid: _markPaid,
             onClose: detailsColumn
                 ? null
                 : () => setState(() => _detailsOpen = false),

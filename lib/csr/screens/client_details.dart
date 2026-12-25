@@ -12,6 +12,7 @@ class ClientDetails extends StatelessWidget {
     required this.client,
     required this.data,
     required this.onSetStatus,
+    required this.onMarkPaid,
     this.onClose,
     super.key,
   });
@@ -19,11 +20,13 @@ class ClientDetails extends StatelessWidget {
   final CsrClient client;
   final CsrData data;
   final void Function(CsrOrder order, OrderStatus status) onSetStatus;
+  final ValueChanged<CsrOrder> onMarkPaid;
 
   /// When the details are shown on demand: hides them again.
   final VoidCallback? onClose;
 
   static const _active = {
+    OrderStatus.awaitingPayment,
     OrderStatus.pending,
     OrderStatus.inProgress,
     OrderStatus.delivered,
@@ -35,9 +38,13 @@ class ClientDetails extends StatelessWidget {
       for (final order in data.orders)
         if (order.userId == client.uid) order,
     ];
+    // Accepted offers make an order with the offer's id; only those from
+    // before that have none.
     final acceptedOffers = [
       for (final offer in data.offers)
-        if (offer.userId == client.uid && offer.status == OfferStatus.accepted)
+        if (offer.userId == client.uid &&
+            offer.status == OfferStatus.accepted &&
+            data.order(offer.id) == null)
           offer,
     ];
     final active = <_Active>[
@@ -113,7 +120,11 @@ class ClientDetails extends StatelessWidget {
             const _Muted('This client has no orders with us yet.')
           else ...[
             for (final order in orders)
-              _OrderTile(order: order, onSetStatus: onSetStatus),
+              _OrderTile(
+                order: order,
+                onSetStatus: onSetStatus,
+                onMarkPaid: onMarkPaid,
+              ),
             for (final offer in acceptedOffers) _OfferTile(offer: offer),
           ],
           const _Line(),
@@ -268,10 +279,15 @@ class _Fact extends StatelessWidget {
 }
 
 class _OrderTile extends StatelessWidget {
-  const _OrderTile({required this.order, required this.onSetStatus});
+  const _OrderTile({
+    required this.order,
+    required this.onSetStatus,
+    required this.onMarkPaid,
+  });
 
   final CsrOrder order;
   final void Function(CsrOrder order, OrderStatus status) onSetStatus;
+  final ValueChanged<CsrOrder> onMarkPaid;
 
   @override
   Widget build(BuildContext context) => Container(
@@ -282,43 +298,79 @@ class _OrderTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       border: Border.all(color: const Color(0xFFEDE8F8)),
     ),
-    child: Row(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ServiceThumb(
-          serviceId: order.order.serviceId,
-          label: order.order.serviceTitle,
-          size: 36,
+        Row(
+          children: [
+            ServiceThumb(
+              serviceId: order.order.serviceId,
+              label: order.order.serviceTitle,
+              size: 36,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    order.order.serviceTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                  Text(
+                    '${order.order.number} · \$${order.order.price}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: ClicksoneColors.mutedText,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            StatusMenu(
+              order: order,
+              onChanged: (status) => onSetStatus(order, status),
+            ),
+          ],
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        if (order.order.awaitsPayment) ...[
+          const SizedBox(height: 8),
+          Row(
             children: [
-              Text(
-                order.order.serviceTitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
+              Expanded(
+                child: Text(
+                  order.order.paymentRequested
+                      ? 'The client asked for payment details.'
+                      : 'Not paid yet. Do not start work.',
+                  style: const TextStyle(
+                    color: ClicksoneColors.mutedText,
+                    fontSize: 12,
+                  ),
                 ),
               ),
-              Text(
-                '${order.order.number} · \$${order.order.price}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: ClicksoneColors.mutedText,
-                  fontSize: 12,
+              FilledButton(
+                key: ValueKey('mark-paid-${order.id}'),
+                onPressed: () => onMarkPaid(order),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: const Text(
+                  'Mark as paid',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                 ),
               ),
+              const SizedBox(width: 4),
             ],
           ),
-        ),
-        StatusMenu(
-          order: order,
-          onChanged: (status) => onSetStatus(order, status),
-        ),
+        ],
       ],
     ),
   );

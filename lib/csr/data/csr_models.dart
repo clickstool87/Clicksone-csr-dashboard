@@ -265,6 +265,7 @@ class TeamNotice {
     required this.at,
     this.conversationId,
     this.offer,
+    this.payment = false,
   });
 
   final String id;
@@ -276,4 +277,8 @@ class TeamNotice {
 
   /// The answered offer, when this notice is about one.
   final ChatOffer? offer;
+
+  /// The client asked for payment details; stays until the order is paid or
+  /// cancelled.
+  final bool payment;
 }

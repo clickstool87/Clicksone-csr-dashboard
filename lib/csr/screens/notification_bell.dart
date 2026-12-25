@@ -98,12 +98,14 @@ class NotificationBell extends StatelessWidget {
   }
 
   static IconData _icon(TeamNotice notice) => switch (notice.offer?.status) {
+    _ when notice.payment => Icons.credit_card_outlined,
     OfferStatus.accepted => Icons.check_circle_outline,
     OfferStatus.declined => Icons.cancel_outlined,
     _ => Icons.chat_bubble_outline,
   };
 
   static Color _color(TeamNotice notice) => switch (notice.offer?.status) {
+    _ when notice.payment => OrderStatus.awaitingPayment.color,
     OfferStatus.accepted => OfferStatus.accepted.color,
     OfferStatus.declined => OfferStatus.declined.color,
     _ => ClicksoneColors.purple,
