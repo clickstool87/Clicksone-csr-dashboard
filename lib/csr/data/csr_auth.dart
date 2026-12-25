@@ -19,6 +19,18 @@ class NotTeamMember implements Exception {
 /// uses it (the Clicksone admin Gmail).
 const csrAccountEmail = 'clickstool87@gmail.com';
 
+/// The dashboard's own Firebase app. Firebase saves a login per app name, so
+/// staff and client logins on clicksone.com never touch each other. Changing
+/// this name signs the team out once.
+const csrFirebaseAppName = 'clicksone-csr';
+
+/// Whether a signed-in account may open the dashboard: a verified email, and
+/// a `team/{uid}` document ([team]) with the admin role and `active: true`.
+bool canOpenCsrDashboard({
+  required bool emailVerified,
+  required Map<String, dynamic>? team,
+}) => emailVerified && team?['role'] == 'admin' && team?['active'] == true;
+
 /// Signs the team in with the one Clicksone Gmail account: with Google, or
 /// with a sign-in link emailed to it. The browser stays signed in, so the
 /// dashboard opens straight away next time. Only the admin account in
@@ -40,27 +52,48 @@ abstract class CsrAuth {
 }
 
 class FirebaseCsrAuth implements CsrAuth {
-  FirebaseCsrAuth(this.auth, this.db);
+  FirebaseCsrAuth(this.auth, this.db, {required this.approvedUid});
 
   final FirebaseAuth auth;
   final FirebaseFirestore db;
+  final String approvedUid;
+
+  Future<Never> _deny(User user) async {
+    if (auth.currentUser?.uid == user.uid) await auth.signOut();
+    throw const NotTeamMember();
+  }
 
   Future<CsrMember> _member(User user) async {
-    final doc = await db.collection('team').doc(user.uid).get();
-    final data = doc.data();
-    if (!doc.exists ||
-        data == null ||
-        data['active'] == false ||
-        data['role'] != 'admin') {
-      await auth.signOut();
-      throw const NotTeamMember();
+    if (user.uid != approvedUid) return _deny(user);
+    const server = GetOptions(source: Source.server);
+    try {
+      await user.reload();
+      final current = auth.currentUser;
+      if (current == null || current.uid != approvedUid ||
+          current.email?.toLowerCase() != csrAccountEmail ||
+          !current.emailVerified) {
+        return _deny(user);
+      }
+      await current.getIdToken(true);
+      final team = await db.collection('team').doc(current.uid).get(server);
+      if (!canOpenCsrDashboard(
+        emailVerified: current.emailVerified,
+        team: team.data(),
+      )) {
+        return _deny(user);
+      }
+      await db.collection('orders').limit(1).get(server);
+      if (auth.currentUser?.uid != approvedUid) return _deny(user);
+      return CsrMember(
+        uid: current.uid,
+        email: current.email!,
+        name: 'Clicks Team',
+        role: 'admin',
+      );
+    } on FirebaseException catch (error) {
+      if (error.code == 'permission-denied') return _deny(user);
+      rethrow;
     }
-    return CsrMember(
-      uid: user.uid,
-      email: user.email ?? '',
-      name: 'Clicks Team',
-      role: 'admin',
-    );
   }
 
   @override

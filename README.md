@@ -93,8 +93,12 @@ A build made without `csr_web.json` shows an error page.
   are public client settings, not secrets; the Firestore rules protect the
   data. Never add service-account keys to this project.
 - Access: the signed-in user's `team/{uid}` document must have
-  `role: "admin"` and must not have `active: false`. The login email is
+  `role: "admin"` and `active: true`, and the email must be verified. The
+  login email is
   `csrAccountEmail` in `lib/csr/data/csr_auth.dart`.
+- Session: the dashboard uses its own named Firebase app, `clicksone-csr`
+  (`csrFirebaseAppName`), so staff and client logins on the same domain stay
+  separate. The website and client dashboard use the default app.
 - Security rules and indexes are **not** in this project. They live in the
   mobile app's repository (`frontend/firestore.rules`) and are deployed from
   there.

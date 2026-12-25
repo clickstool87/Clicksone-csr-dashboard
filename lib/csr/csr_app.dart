@@ -89,21 +89,19 @@ class _GateState extends State<_Gate> {
     if (_checking) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 350),
-      child: member == null
-          ? CsrLoginScreen(
-              key: const ValueKey('login'),
-              auth: widget.auth,
-              initialError: _startError,
-              onSignedIn: (member) => setState(() => _member = member),
-            )
-          : CsrShell(
-              key: ValueKey(member.uid),
-              member: member,
-              repository: widget.repositoryFor(member),
-              onSignOut: _signOut,
-            ),
+    if (member == null) {
+      return CsrLoginScreen(
+        key: const ValueKey('login'),
+        auth: widget.auth,
+        initialError: _startError,
+        onSignedIn: (member) => setState(() => _member = member),
+      );
+    }
+    return CsrShell(
+      key: ValueKey(member.uid),
+      member: member,
+      repository: widget.repositoryFor(member),
+      onSignOut: _signOut,
     );
   }
 }

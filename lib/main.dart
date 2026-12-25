@@ -19,6 +19,7 @@ import 'csr/screens/config_error_app.dart';
 const _apiKey = String.fromEnvironment('CSR_FIREBASE_API_KEY');
 const _appId = String.fromEnvironment('CSR_FIREBASE_APP_ID');
 const _senderId = String.fromEnvironment('CSR_FIREBASE_SENDER_ID');
+const _approvedUid = String.fromEnvironment('CSR_APPROVED_UID');
 const _projectId = String.fromEnvironment(
   'CSR_FIREBASE_PROJECT_ID',
   defaultValue: 'clicksone',
@@ -26,11 +27,14 @@ const _projectId = String.fromEnvironment(
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (_apiKey.isEmpty || _appId.isEmpty) {
+  if (_apiKey.isEmpty || _appId.isEmpty || _approvedUid.isEmpty) {
     runApp(const ConfigErrorApp());
     return;
   }
-  await Firebase.initializeApp(
+  // A named app keeps the staff session apart from the client dashboard's and
+  // the website's, which use the default app on the same domain.
+  final app = await Firebase.initializeApp(
+    name: csrFirebaseAppName,
     options: const FirebaseOptions(
       apiKey: _apiKey,
       appId: _appId,
@@ -40,12 +44,13 @@ Future<void> main() async {
       storageBucket: '$_projectId.firebasestorage.app',
     ),
   );
-  final db = FirebaseFirestore.instance;
+  final auth = FirebaseAuth.instanceFor(app: app);
+  final db = FirebaseFirestore.instanceFor(app: app);
   runApp(
     CsrApp(
-      auth: FirebaseCsrAuth(FirebaseAuth.instance, db),
+      auth: FirebaseCsrAuth(auth, db, approvedUid: _approvedUid),
       repositoryFor: (member) =>
-          FirestoreCsrRepository(db, member, auth: FirebaseAuth.instance),
+          FirestoreCsrRepository(db, member, auth: auth),
     ),
   );
 }
