@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../data/csr_models.dart';
+import '../data/payment_policy.dart';
 import 'csr_shell.dart';
 import 'csr_widgets.dart';
+import 'order_revisions.dart';
 
 /// The open client's details on the right: their orders with Clicksone,
 /// who they are, and the services they have running now.
@@ -13,6 +15,11 @@ class ClientDetails extends StatelessWidget {
     required this.data,
     required this.onSetStatus,
     required this.onMarkPaid,
+    required this.onDeliver,
+    required this.onRemind,
+    required this.onCancelExpired,
+    required this.paymentExpiry,
+    required this.revisions,
     this.onClose,
     super.key,
   });
@@ -21,6 +28,11 @@ class ClientDetails extends StatelessWidget {
   final CsrData data;
   final void Function(CsrOrder order, OrderStatus status) onSetStatus;
   final ValueChanged<CsrOrder> onMarkPaid;
+  final ValueChanged<CsrOrder> onDeliver;
+  final ValueChanged<CsrOrder> onRemind;
+  final ValueChanged<CsrOrder> onCancelExpired;
+  final PaymentExpiry paymentExpiry;
+  final Stream<List<OrderRevision>> Function(String orderId) revisions;
 
   /// When the details are shown on demand: hides them again.
   final VoidCallback? onClose;
@@ -124,6 +136,11 @@ class ClientDetails extends StatelessWidget {
                 order: order,
                 onSetStatus: onSetStatus,
                 onMarkPaid: onMarkPaid,
+                onDeliver: onDeliver,
+                onRemind: onRemind,
+                onCancelExpired: onCancelExpired,
+                paymentExpiry: paymentExpiry,
+                revisions: revisions,
               ),
             for (final offer in acceptedOffers) _OfferTile(offer: offer),
           ],
@@ -283,11 +300,44 @@ class _OrderTile extends StatelessWidget {
     required this.order,
     required this.onSetStatus,
     required this.onMarkPaid,
+    required this.onDeliver,
+    required this.onRemind,
+    required this.onCancelExpired,
+    required this.paymentExpiry,
+    required this.revisions,
   });
 
   final CsrOrder order;
   final void Function(CsrOrder order, OrderStatus status) onSetStatus;
   final ValueChanged<CsrOrder> onMarkPaid;
+  final ValueChanged<CsrOrder> onDeliver;
+  final ValueChanged<CsrOrder> onRemind;
+  final ValueChanged<CsrOrder> onCancelExpired;
+  final PaymentExpiry paymentExpiry;
+  final Stream<List<OrderRevision>> Function(String orderId) revisions;
+
+  static const _small = TextStyle(
+    color: ClicksoneColors.mutedText,
+    fontSize: 12,
+  );
+
+  /// Where a paid custom offer's order stands with its revisions.
+  String get _progress {
+    final o = order.order;
+    final used = o.revisionsAllowed == 0
+        ? 'No revisions included'
+        : '${o.revisionsUsed} of ${o.revisionsAllowed} revisions used';
+    return switch (o.status) {
+      OrderStatus.inProgress when o.revisionRequested =>
+        'Revision ${o.revisionsUsed} of ${o.revisionsAllowed} requested',
+      OrderStatus.delivered => 'Waiting for the client to review. $used.',
+      OrderStatus.completed =>
+        o.completedAt == null
+            ? 'Completed. $used.'
+            : 'Completed ${formatOrderDate(o.completedAt!)}. $used.',
+      _ => 'Paid. $used.',
+    };
+  }
 
   @override
   Widget build(BuildContext context) => Container(
@@ -370,6 +420,70 @@ class _OrderTile extends StatelessWidget {
               const SizedBox(width: 4),
             ],
           ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  order.order.lastReminderAt == null
+                      ? 'No reminder sent yet.'
+                      : 'Last reminder: '
+                            '${timeAgo(order.order.lastReminderAt)}',
+                  style: _small,
+                ),
+              ),
+              if (paymentExpiry.isExpired(order.order))
+                TextButton(
+                  key: ValueKey('cancel-expired-${order.id}'),
+                  onPressed: () => onCancelExpired(order),
+                  child: const Text(
+                    'Cancel expired order',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                )
+              else
+                TextButton(
+                  key: ValueKey('remind-${order.id}'),
+                  onPressed: canRemind(order.order)
+                      ? () => onRemind(order)
+                      : null,
+                  child: const Text(
+                    'Send reminder',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        if (order.order.isCustom && order.order.isPaid) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: Text(_progress, style: _small)),
+              if (order.order.status == OrderStatus.inProgress)
+                FilledButton(
+                  key: ValueKey('deliver-${order.id}'),
+                  onPressed: () => onDeliver(order),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  child: Text(
+                    order.order.revisionRequested ? 'Deliver again' : 'Deliver',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              const SizedBox(width: 4),
+            ],
+          ),
+          if (order.order.revisionsUsed > 0)
+            OrderRevisions(
+              key: ValueKey('revisions-${order.id}'),
+              order: order,
+              revisions: revisions,
+            ),
         ],
       ],
     ),

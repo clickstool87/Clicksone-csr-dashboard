@@ -9,6 +9,7 @@ export '../../features/messages/models/conversation.dart'
     show MessageAttachment;
 export '../../features/messages/models/chat_offer.dart';
 
+export '../../features/orders/models/order_revision.dart' show OrderRevision;
 export '../../features/orders/models/service_order.dart'
     show OrderStatus, ServiceOrder, dateFrom, formatOrderDate;
 
@@ -255,7 +256,8 @@ const defaultQuickReplies = [
   'Your delivery is ready. Please review it and let us know if you need any changes.',
 ];
 
-/// Something for the team's bell: a client wrote, or answered an offer.
+/// Something for the team's bell: a client wrote, answered an offer, wants to
+/// pay, asked for a revision or accepted a delivery.
 class TeamNotice {
   const TeamNotice({
     required this.id,
@@ -266,6 +268,8 @@ class TeamNotice {
     this.conversationId,
     this.offer,
     this.payment = false,
+    this.revision = false,
+    this.completed,
   });
 
   final String id;
@@ -281,4 +285,10 @@ class TeamNotice {
   /// The client asked for payment details; stays until the order is paid or
   /// cancelled.
   final bool payment;
+
+  /// The client asked for changes; stays until the order is delivered again.
+  final bool revision;
+
+  /// The order the client just completed by accepting its delivery.
+  final CsrOrder? completed;
 }

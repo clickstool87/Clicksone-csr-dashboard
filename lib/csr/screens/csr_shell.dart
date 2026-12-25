@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../data/csr_models.dart';
 import '../data/csr_repository.dart';
+import '../data/payment_policy.dart';
 import 'chat_panel.dart';
 import 'client_details.dart';
 import 'client_list.dart';
@@ -85,7 +86,9 @@ class CsrData {
   }
 
   /// What the bell shows: chats with unread messages and offers the client
-  /// answered that the team has not looked at yet, newest first.
+  /// answered that the team has not looked at yet, plus orders where the
+  /// client wants to pay, asked for a revision or accepted the delivery,
+  /// newest first.
   List<TeamNotice> get notices {
     final list = <TeamNotice>[
       for (final chat in conversations)
@@ -128,6 +131,32 @@ class CsrData {
                 'Send the payment details in the chat.',
             at: order.order.paymentRequestedAt ?? order.order.createdAt,
             payment: true,
+          )
+        else if (order.order.revisionRequested)
+          TeamNotice(
+            id: 'revision-${order.id}-${order.order.revisionsUsed}',
+            userId: order.userId,
+            conversationId: order.order.conversationId,
+            title: '${client(order.userId).name} asked for a revision',
+            body:
+                '${order.order.serviceTitle} ${order.order.number} · revision '
+                '${order.order.revisionsUsed} of '
+                '${order.order.revisionsAllowed}',
+            at: order.order.revisionRequestedAt!,
+            revision: true,
+          )
+        else if (order.order.status == OrderStatus.completed &&
+            !order.order.teamSeen)
+          TeamNotice(
+            id: 'completed-${order.id}',
+            userId: order.userId,
+            conversationId: order.order.conversationId,
+            title: '${client(order.userId).name} accepted the delivery',
+            body:
+                '${order.order.serviceTitle} ${order.order.number} is '
+                'completed.',
+            at: order.order.completedAt ?? DateTime.now(),
+            completed: order,
           ),
     ]..sort((a, b) => b.at.compareTo(a.at));
     return list;
@@ -275,10 +304,102 @@ class _CsrShellState extends State<CsrShell> {
         // The bell keeps it until next time.
       }
     }
+    final completed = notice.completed;
+    if (completed != null) {
+      try {
+        await widget.repository.markCompletionSeen(completed);
+      } on Exception {
+        // The bell keeps it until next time.
+      }
+    }
+  }
+
+  /// Runs a change to an order and says how it went. The order may have
+  /// changed since the CSR's screen was drawn; then nothing is changed.
+  Future<void> _run(
+    Future<void> Function() change, {
+    required String done,
+    required String failed,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    String text;
+    try {
+      await change();
+      text = done;
+    } on OrderChangedException {
+      text =
+          'This order has just changed, so nothing was done. '
+          'Check its status and try again.';
+    } on ReminderTooSoonException {
+      text = 'The client was already reminded in the last 24 hours.';
+    } on Exception {
+      text = failed;
+    }
+    messenger.showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<bool> _confirm({
+    required String title,
+    required String text,
+    required String yes,
+    required String key,
+  }) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(text),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Not yet'),
+            ),
+            FilledButton(
+              key: ValueKey(key),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(yes),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
+  Future<void> _deliver(CsrOrder order) async {
+    final sure = await _confirm(
+      title: 'Mark as delivered?',
+      text:
+          'Send the finished files in the chat first. The client is then asked '
+          'to review ${order.order.serviceTitle} (${order.order.number}).',
+      yes: 'Files sent, deliver',
+      key: 'deliver-confirm',
+    );
+    if (sure) await _setStatus(order, OrderStatus.delivered);
+  }
+
+  Future<void> _remind(CsrOrder order) => _run(
+    () => widget.repository.remindPayment(order),
+    done: 'Payment reminder sent for ${order.order.number}.',
+    failed: 'Could not send the reminder.',
+  );
+
+  Future<void> _cancelExpired(CsrOrder order) async {
+    final sure = await _confirm(
+      title: 'Cancel expired order?',
+      text:
+          '${order.order.serviceTitle} (${order.order.number}) was not paid in '
+          'time. Check that no payment has arrived. The client is told.',
+      yes: 'Cancel order',
+      key: 'cancel-expired-confirm',
+    );
+    if (!sure) return;
+    await _run(
+      () => widget.repository.cancelExpired(order),
+      done: '${order.order.number} is cancelled. The client has been notified.',
+      failed: 'Could not cancel the order.',
+    );
   }
 
   Future<void> _markPaid(CsrOrder order) async {
-    final messenger = ScaffoldMessenger.of(context);
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -302,41 +423,22 @@ class _CsrShellState extends State<CsrShell> {
       ),
     );
     if (sure != true) return;
-    try {
-      await widget.repository.markPaid(order);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            '${order.order.number} is paid and in progress. '
-            'The client has been notified.',
-          ),
-        ),
-      );
-    } on Exception {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Could not mark the order as paid.')),
-      );
-    }
+    await _run(
+      () => widget.repository.markPaid(order),
+      done:
+          '${order.order.number} is paid and in progress. '
+          'The client has been notified.',
+      failed: 'Could not mark the order as paid.',
+    );
   }
 
-  Future<void> _setStatus(CsrOrder order, OrderStatus status) async {
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await widget.repository.setStatus(order, status);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            '${order.order.number} is now ${status.label}. '
-            'The client has been notified.',
-          ),
-        ),
-      );
-    } on Exception {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Could not change the status.')),
-      );
-    }
-  }
+  Future<void> _setStatus(CsrOrder order, OrderStatus status) => _run(
+    () => widget.repository.setStatus(order, status),
+    done:
+        '${order.order.number} is now ${status.label}. '
+        'The client has been notified.',
+    failed: 'Could not change the status.',
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -364,6 +466,11 @@ class _CsrShellState extends State<CsrShell> {
             data: data,
             onSetStatus: _setStatus,
             onMarkPaid: _markPaid,
+            onDeliver: _deliver,
+            onRemind: _remind,
+            onCancelExpired: _cancelExpired,
+            paymentExpiry: widget.repository.paymentExpiry,
+            revisions: widget.repository.revisions,
             onClose: detailsColumn
                 ? null
                 : () => setState(() => _detailsOpen = false),

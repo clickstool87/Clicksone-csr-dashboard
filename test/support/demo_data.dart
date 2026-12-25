@@ -5,11 +5,13 @@ import 'dart:ui' show Color;
 import 'package:clicksone_csr_dashboard/csr/data/csr_auth.dart';
 import 'package:clicksone_csr_dashboard/csr/data/csr_models.dart';
 import 'package:clicksone_csr_dashboard/csr/data/csr_repository.dart';
+import 'package:clicksone_csr_dashboard/csr/data/payment_policy.dart';
 
 /// Sample data for tests only (the dashboard itself always uses the live
 /// Firestore data). Changes stay in memory.
 class DemoCsrRepository implements CsrRepository {
-  DemoCsrRepository({DateTime? now}) : _now = now ?? DateTime.now() {
+  DemoCsrRepository({DateTime? now, this.paymentExpiry = const PaymentExpiry()})
+    : _now = now ?? DateTime.now() {
     _seed();
     _seedOffers();
   }
@@ -109,11 +111,77 @@ class DemoCsrRepository implements CsrRepository {
     final index = _orders.indexWhere((item) => item.id == order.id);
     if (index < 0) return;
     _orders[index] = CsrOrder(
-      order: order.order.copyWith(status: status),
+      order: order.order.copyWith(
+        status: status,
+        deliveredAt: status == OrderStatus.delivered ? DateTime.now() : null,
+        completedAt: status == OrderStatus.completed ? DateTime.now() : null,
+      ),
       userId: order.userId,
     );
     _changed.add(null);
   }
+
+  @override
+  final PaymentExpiry paymentExpiry;
+
+  final _revisions = <String, List<OrderRevision>>{};
+
+  @override
+  Stream<List<OrderRevision>> revisions(String orderId) =>
+      _watch(() => List.of(_revisions[orderId] ?? const []));
+
+  void _update(String id, ServiceOrder Function(ServiceOrder) change) {
+    final index = _orders.indexWhere((item) => item.id == id);
+    _orders[index] = CsrOrder(
+      order: change(_orders[index].order),
+      userId: _orders[index].userId,
+    );
+    _changed.add(null);
+  }
+
+  /// The client asks for changes, as the client dashboard would.
+  void clientRequestsRevision(String id, String description) =>
+      _update(id, (order) {
+        (_revisions[id] ??= []).insert(
+          0,
+          OrderRevision(
+            number: order.revisionsUsed + 1,
+            description: description,
+            requestedAt: DateTime.now(),
+          ),
+        );
+        return order.copyWith(
+          status: OrderStatus.inProgress,
+          revisionsUsed: order.revisionsUsed + 1,
+          revisionRequestedAt: DateTime.now(),
+        );
+      });
+
+  /// The client accepts the delivery, as the client dashboard would.
+  void clientAcceptsDelivery(String id) => _update(
+    id,
+    (order) => order.copyWith(
+      status: OrderStatus.completed,
+      completedAt: DateTime.now(),
+      teamSeen: false,
+    ),
+  );
+
+  @override
+  Future<void> remindPayment(CsrOrder order) async => _update(
+    order.id,
+    (order) => order.copyWith(lastReminderAt: DateTime.now()),
+  );
+
+  @override
+  Future<void> cancelExpired(CsrOrder order) async => _update(
+    order.id,
+    (order) => order.copyWith(status: OrderStatus.cancelled),
+  );
+
+  @override
+  Future<void> markCompletionSeen(CsrOrder order) async =>
+      _update(order.id, (order) => order.copyWith(teamSeen: true));
 
   /// Adds an order, for tests that need one in a certain state.
   void addOrder(CsrOrder order) {

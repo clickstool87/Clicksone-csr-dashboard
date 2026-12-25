@@ -6,8 +6,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../../features/messages/data/chat_attachments.dart';
+import '../../features/orders/models/order_revision.dart' show watchRevisions;
 import 'csr_models.dart';
 import 'dashboard_url.dart';
+import 'payment_policy.dart';
 
 /// Everything the CSR dashboard reads and changes. The live version works on
 /// the same Firestore data as the app, so a change here shows in the
@@ -18,12 +20,29 @@ abstract class CsrRepository {
   Stream<List<CsrMessage>> messages(String conversationId);
   Stream<Map<String, CsrClient>> clients();
 
-  /// Moves an order along and tells the client in their app.
+  /// Moves an order along and tells the client in their app. Throws an
+  /// [OrderChangedException] when the order has changed in the meantime.
   Future<void> setStatus(CsrOrder order, OrderStatus status);
 
   /// The client's payment for a custom offer's order has arrived: the order
-  /// starts and the client is told.
+  /// starts and the client is told. Throws an [OrderChangedException] when
+  /// the order no longer awaits payment (e.g. the client just cancelled it).
   Future<void> markPaid(CsrOrder order);
+
+  /// Reminds the client to pay, at most once every [reminderGap].
+  Future<void> remindPayment(CsrOrder order);
+
+  /// How long clients have to pay; off unless the build turns it on.
+  PaymentExpiry get paymentExpiry;
+
+  /// Cancels an order that was not paid in time (see [paymentExpiry]).
+  Future<void> cancelExpired(CsrOrder order);
+
+  /// What the client asked to change on an order, newest first.
+  Stream<List<OrderRevision>> revisions(String orderId);
+
+  /// The team has seen that the client accepted a delivery (clears the bell).
+  Future<void> markCompletionSeen(CsrOrder order);
 
   /// Replies in a chat as "Clicks Team" and tells the client.
   Future<void> reply(CsrConversation conversation, String text);
@@ -112,13 +131,25 @@ enum InviteEmail {
 String inviteId(String email) => email.trim().toLowerCase();
 
 class FirestoreCsrRepository implements CsrRepository {
-  FirestoreCsrRepository(this.db, this.member, {this.auth});
+  FirestoreCsrRepository(
+    this.db,
+    this.member, {
+    this.auth,
+    this.paymentExpiry = const PaymentExpiry(),
+    this.reminders = const NoReminderSchedule(),
+  });
 
   final FirebaseFirestore db;
   final CsrMember member;
 
   /// Sends invite emails; null in tests.
   final FirebaseAuth? auth;
+
+  @override
+  final PaymentExpiry paymentExpiry;
+
+  /// Automatic payment reminders, once there is a server for them.
+  final ReminderSchedule reminders;
 
   final _lastTyping = <String, DateTime>{};
 
@@ -183,65 +214,149 @@ class FirestoreCsrRepository implements CsrRepository {
         },
       );
 
+  /// Changes an order and tells the client, in one step on the server's
+  /// current copy. [check] sees that copy and throws when the change no
+  /// longer fits, so a stale screen cannot undo what someone else just did
+  /// or send the client a second notice.
+  Future<void> _change(
+    CsrOrder order, {
+    required void Function(ServiceOrder fresh) check,
+    required Map<String, Object?> Function(ServiceOrder fresh) fields,
+    required String title,
+    required String Function(ServiceOrder fresh) body,
+  }) =>
+      db.runTransaction((transaction) async {
+        final ref = db.collection('orders').doc(order.id);
+        final data = (await transaction.get(ref)).data();
+        if (data == null) throw const OrderChangedException();
+        final fresh = ServiceOrder.fromMap(order.id, data);
+        check(fresh);
+        transaction
+          ..update(ref, {
+            ...fields(fresh),
+            'updatedAt': FieldValue.serverTimestamp(),
+          })
+          ..set(
+            db
+                .collection('users')
+                .doc(order.userId)
+                .collection('notifications')
+                .doc(),
+            {
+              'type': 'order',
+              'title': title,
+              'body': body(fresh),
+              'orderId': order.id,
+              'conversationId': fresh.conversationId ?? '',
+              'read': false,
+              'createdAt': FieldValue.serverTimestamp(),
+            },
+          );
+      });
+
   @override
   Future<void> setStatus(CsrOrder order, OrderStatus status) async {
-    final batch = db.batch()
-      ..update(db.collection('orders').doc(order.id), {
+    await _change(
+      order,
+      check: (fresh) {
+        if (fresh.status != order.order.status ||
+            fresh.status == status ||
+            (fresh.awaitsPayment && status != OrderStatus.cancelled) ||
+            (fresh.isCustom && fresh.isFinished) ||
+            (fresh.isCustom &&
+                status == OrderStatus.delivered &&
+                !fresh.isPaid)) {
+          throw const OrderChangedException();
+        }
+      },
+      fields: (_) => {
         'status': status.value,
-        'updatedAt': FieldValue.serverTimestamp(),
-      })
-      ..set(
-        db
-            .collection('users')
-            .doc(order.userId)
-            .collection('notifications')
-            .doc(),
-        {
-          'type': 'order',
-          'title': 'Order ${status.label.toLowerCase()}',
-          'body':
-              'Your ${order.order.serviceTitle} order ${order.order.number} '
-              'is now ${status.label}.',
-          'orderId': order.id,
-          'conversationId': order.order.conversationId ?? '',
-          'read': false,
-          'createdAt': FieldValue.serverTimestamp(),
-        },
-      );
-    await batch.commit();
+        if (status == OrderStatus.delivered)
+          'deliveredAt': FieldValue.serverTimestamp(),
+        if (status == OrderStatus.completed)
+          'completedAt': FieldValue.serverTimestamp(),
+      },
+      title: 'Order ${status.label.toLowerCase()}',
+      body: (fresh) {
+        final text =
+            'Your ${fresh.serviceTitle} order ${fresh.number} '
+            'is now ${status.label}.';
+        if (!fresh.isCustom || status != OrderStatus.delivered) return text;
+        final left = fresh.revisionsLeft;
+        return left == 0
+            ? '$text Please review it and accept the delivery.'
+            : '$text Please review it: accept the delivery or request a '
+                  'revision ($left left).';
+      },
+    );
+    if (status == OrderStatus.cancelled) await reminders.stop(order.id);
   }
 
   @override
-  Future<void> markPaid(CsrOrder order) {
-    final batch = db.batch()
-      ..update(db.collection('orders').doc(order.id), {
+  Future<void> markPaid(CsrOrder order) async {
+    await _change(
+      order,
+      check: (fresh) {
+        if (!fresh.awaitsPayment) throw const OrderChangedException();
+      },
+      fields: (_) => {
         'status': OrderStatus.inProgress.value,
         'paymentStatus': 'paid',
         'paidAt': FieldValue.serverTimestamp(),
         'paymentConfirmedBy': member.uid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      })
-      ..set(
-        db
-            .collection('users')
-            .doc(order.userId)
-            .collection('notifications')
-            .doc(),
-        {
-          'type': 'order',
-          'title': 'Payment received',
-          'body':
-              'We received ${order.order.formattedPrice} for your '
-              '${order.order.serviceTitle} order ${order.order.number}. '
-              'The Clicks Team is working on it.',
-          'orderId': order.id,
-          'conversationId': order.order.conversationId ?? '',
-          'read': false,
-          'createdAt': FieldValue.serverTimestamp(),
-        },
-      );
-    return batch.commit();
+      },
+      title: 'Payment received',
+      body: (fresh) =>
+          'We received ${fresh.formattedPrice} for your '
+          '${fresh.serviceTitle} order ${fresh.number}. '
+          'The Clicks Team is working on it.',
+    );
+    await reminders.stop(order.id);
   }
+
+  @override
+  Future<void> remindPayment(CsrOrder order) async {
+    await _change(
+      order,
+      check: (fresh) {
+        if (!fresh.awaitsPayment) throw const OrderChangedException();
+        if (!canRemind(fresh)) throw const ReminderTooSoonException();
+      },
+      fields: (_) => {'lastReminderAt': FieldValue.serverTimestamp()},
+      title: 'Payment reminder',
+      body: (fresh) =>
+          'Your ${fresh.serviceTitle} order ${fresh.number} is waiting for '
+          'your payment of ${fresh.formattedPrice}. Work starts once it is '
+          'paid.',
+    );
+    await reminders.reminded(order.order);
+  }
+
+  @override
+  Future<void> cancelExpired(CsrOrder order) async {
+    await _change(
+      order,
+      check: (fresh) {
+        if (!paymentExpiry.isExpired(fresh)) {
+          throw const OrderChangedException();
+        }
+      },
+      fields: (_) => {'status': OrderStatus.cancelled.value},
+      title: 'Order cancelled',
+      body: (fresh) =>
+          'Your ${fresh.serviceTitle} order ${fresh.number} was cancelled '
+          'because it was not paid in time.',
+    );
+    await reminders.stop(order.id);
+  }
+
+  @override
+  Stream<List<OrderRevision>> revisions(String orderId) =>
+      watchRevisions(db, orderId);
+
+  @override
+  Future<void> markCompletionSeen(CsrOrder order) =>
+      db.collection('orders').doc(order.id).update({'teamSeen': true});
 
   @override
   Future<void> reply(CsrConversation conversation, String text) async {

@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../data/csr_models.dart';
 
-/// The bell in the top bar: unread client messages and offers clients
-/// accepted or declined. Picking one opens that client's chat.
+/// The bell in the top bar: unread client messages, answered offers, and
+/// orders with a payment, revision or acceptance to look at. Picking one
+/// opens that client's chat.
 class NotificationBell extends StatelessWidget {
   const NotificationBell({
     required this.notices,
@@ -99,6 +100,8 @@ class NotificationBell extends StatelessWidget {
 
   static IconData _icon(TeamNotice notice) => switch (notice.offer?.status) {
     _ when notice.payment => Icons.credit_card_outlined,
+    _ when notice.revision => Icons.edit_note_outlined,
+    _ when notice.completed != null => OrderStatus.completed.icon,
     OfferStatus.accepted => Icons.check_circle_outline,
     OfferStatus.declined => Icons.cancel_outlined,
     _ => Icons.chat_bubble_outline,
@@ -106,6 +109,8 @@ class NotificationBell extends StatelessWidget {
 
   static Color _color(TeamNotice notice) => switch (notice.offer?.status) {
     _ when notice.payment => OrderStatus.awaitingPayment.color,
+    _ when notice.revision => OrderStatus.inProgress.color,
+    _ when notice.completed != null => OrderStatus.completed.color,
     OfferStatus.accepted => OfferStatus.accepted.color,
     OfferStatus.declined => OfferStatus.declined.color,
     _ => ClicksoneColors.purple,
