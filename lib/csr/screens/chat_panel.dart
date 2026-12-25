@@ -1,9 +1,12 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 
 import '../../app/theme.dart';
+import '../../features/messages/data/chat_attachments.dart'
+    show AttachmentUpload;
 import '../../features/messages/widgets/chat_attachment_widgets.dart';
 import '../../features/messages/widgets/message_reactions.dart';
 import '../../features/messages/widgets/offer_card.dart';
@@ -62,6 +65,13 @@ class _ThreadState extends State<ChatThread> {
   /// Photos and files being uploaded, shown at the end of the chat.
   final _uploading = <PickedAttachment>[];
 
+  /// How far each picked file's upload is; kept after a failure so Send
+  /// continues it.
+  final _uploads = Expando<AttachmentUpload>();
+
+  AttachmentUpload _uploadOf(PickedAttachment file) =>
+      _uploads[file] ??= AttachmentUpload();
+
   @override
   void initState() {
     super.initState();
@@ -106,8 +116,9 @@ class _ThreadState extends State<ChatThread> {
           widget.chat,
           name: file.name,
           mime: file.mime,
-          bytes: Uint8List.fromList(file.bytes),
+          bytes: file.bytes,
           isImage: file.isImage,
+          upload: _uploadOf(file),
         );
       } on Exception {
         failed.add(file);
@@ -253,7 +264,33 @@ class _ThreadState extends State<ChatThread> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// Stays at the newest message while photos load and take their space,
+  /// unless the reader has scrolled up.
+  bool _pinned = true;
+
+  bool _onScroll(ScrollNotification scroll) {
+    if (scroll is UserScrollNotification &&
+        scroll.direction == ScrollDirection.forward) {
+      _pinned = false;
+    } else if (scroll.metrics.extentAfter < 40) {
+      _pinned = true;
+    }
+    return false;
+  }
+
+  bool _onGrow(ScrollMetricsNotification change) {
+    if (_pinned && change.metrics.extentAfter > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_pinned && _scroll.hasClients) {
+          _scroll.jumpTo(_scroll.position.maxScrollExtent);
+        }
+      });
+    }
+    return false;
+  }
+
   void _toBottom() {
+    _pinned = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(
@@ -340,101 +377,114 @@ class _ThreadState extends State<ChatThread> {
                 return const Center(child: CircularProgressIndicator());
               }
               _toBottom();
-              return ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.all(20),
-                itemCount:
-                    messages.length +
-                    _uploading.length +
-                    (widget.chat.clientTyping ? 1 : 0),
-                itemBuilder: (context, i) {
-                  if (i >= messages.length &&
-                      i < messages.length + _uploading.length) {
-                    final file = _uploading[i - messages.length];
-                    final local = MessageAttachment(
-                      id: 'local-${file.hashCode}',
-                      name: file.name,
-                      mime: file.mime,
-                      size: file.bytes.length,
-                      parts: 1,
-                      isImage: file.isImage,
-                    );
-                    return _Bubble(
-                      text: '',
-                      fromTeam: true,
-                      time: 'Sending',
-                      attachment: local,
-                      load: () async => file.bytes,
-                      pending: true,
-                    );
-                  }
-                  if (i == messages.length + _uploading.length) {
-                    return const _Bubble(
-                      text: 'Typing...',
-                      fromTeam: false,
-                      time: '',
-                      faded: true,
-                    );
-                  }
-                  final message = messages[i];
-                  final offerId = message.offerId;
-                  if (offerId != null) {
-                    final offer = widget.data.offer(offerId);
-                    return Align(
-                      alignment: Alignment.centerRight,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            if (offer == null)
-                              _Bubble(
-                                text: message.text,
-                                fromTeam: true,
-                                time: timeAgo(message.at),
-                              )
-                            else
-                              OfferCard(
-                                offer: offer,
-                                actions: [
-                                  OutlinedButton(
-                                    key: ValueKey('withdraw-${offer.id}'),
-                                    onPressed: () => _withdraw(offer),
-                                    child: const Text('Withdraw offer'),
+              // A file that just arrived is not also shown as uploading.
+              final arrived = {for (final message in messages) message.id};
+              final uploading = [
+                for (final file in _uploading)
+                  if (!arrived.contains(_uploads[file]?.id)) file,
+              ];
+              return NotificationListener<ScrollMetricsNotification>(
+                onNotification: _onGrow,
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _onScroll,
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.all(20),
+                    itemCount:
+                        messages.length +
+                        uploading.length +
+                        (widget.chat.clientTyping ? 1 : 0),
+                    itemBuilder: (context, i) {
+                      if (i >= messages.length &&
+                          i < messages.length + uploading.length) {
+                        final file = uploading[i - messages.length];
+                        final local = MessageAttachment(
+                          id: 'local-${file.hashCode}',
+                          name: file.name,
+                          mime: file.mime,
+                          size: file.bytes.length,
+                          parts: 1,
+                          isImage: file.isImage,
+                        );
+                        return _Bubble(
+                          text: '',
+                          fromTeam: true,
+                          time: 'Sending',
+                          attachment: local,
+                          load: () async => file.bytes,
+                          pending: true,
+                          progress: _uploadOf(file).progress,
+                        );
+                      }
+                      if (i == messages.length + uploading.length) {
+                        return const _Bubble(
+                          text: 'Typing...',
+                          fromTeam: false,
+                          time: '',
+                          faded: true,
+                        );
+                      }
+                      final message = messages[i];
+                      final offerId = message.offerId;
+                      if (offerId != null) {
+                        final offer = widget.data.offer(offerId);
+                        return Align(
+                          alignment: Alignment.centerRight,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                if (offer == null)
+                                  _Bubble(
+                                    text: message.text,
+                                    fromTeam: true,
+                                    time: timeAgo(message.at),
+                                  )
+                                else
+                                  OfferCard(
+                                    offer: offer,
+                                    actions: [
+                                      OutlinedButton(
+                                        key: ValueKey('withdraw-${offer.id}'),
+                                        onPressed: () => _withdraw(offer),
+                                        child: const Text('Withdraw offer'),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Clicks Team · ${timeAgo(message.at)}',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                color: ClicksoneColors.mutedText,
-                              ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'ClicksOne Team · ${timeAgo(message.at)}',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: ClicksoneColors.mutedText,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-                  final attachment = message.attachment;
-                  return _Bubble(
-                    key: ValueKey('csr-message-${message.id}'),
-                    text: message.visibleText,
-                    fromTeam: message.fromTeam,
-                    time: timeAgo(message.at),
-                    reactions: message.reactions,
-                    myId: widget.repository.memberId,
-                    onReact: (emoji) => _react(message.id, emoji),
-                    attachment: attachment,
-                    load: attachment == null
-                        ? null
-                        : () => widget.repository.attachmentBytes(
-                            widget.chat.id,
-                            attachment,
                           ),
-                  );
-                },
+                        );
+                      }
+                      final attachment = message.attachment;
+                      return _Bubble(
+                        key: ValueKey('csr-message-${message.id}'),
+                        text: message.visibleText,
+                        fromTeam: message.fromTeam,
+                        time: timeAgo(message.at),
+                        reactions: message.reactions,
+                        myId: widget.repository.memberId,
+                        onReact: (emoji) => _react(message.id, emoji),
+                        attachment: attachment,
+                        load: attachment == null
+                            ? null
+                            : () => widget.repository.attachmentBytes(
+                                widget.chat.id,
+                                attachment,
+                              ),
+                      );
+                    },
+                  ),
+                ),
               );
             },
           ),
@@ -470,7 +520,7 @@ class _ThreadState extends State<ChatThread> {
                 onSubmitted: (_) => _send(),
                 decoration: InputDecoration(
                   hintText: _staged.isEmpty
-                      ? 'Reply as Clicks Team…'
+                      ? 'Reply as ClicksOne Team'
                       : 'Add a message or click Send',
                 ),
               ),
@@ -561,6 +611,7 @@ class _Bubble extends StatelessWidget {
     this.attachment,
     this.load,
     this.pending = false,
+    this.progress,
     this.reactions = const {},
     this.myId,
     this.onReact,
@@ -598,8 +649,9 @@ class _Bubble extends StatelessWidget {
   final MessageAttachment? attachment;
   final AttachmentLoader? load;
 
-  /// Still uploading.
+  /// Still uploading, and how much is done.
   final bool pending;
+  final ValueListenable<double>? progress;
 
   Widget? _attachmentView(VoidCallback? onLongPress) {
     final file = attachment;
@@ -617,6 +669,7 @@ class _Bubble extends StatelessWidget {
             attachment: file,
             load: loader,
             pending: pending,
+            progress: progress,
             onLongPress: onLongPress,
           )
         : ChatFileCard(
@@ -625,63 +678,90 @@ class _Bubble extends StatelessWidget {
             load: loader,
             mine: fromTeam,
             pending: pending,
+            progress: progress,
             onLongPress: onLongPress,
           );
   }
+
+  /// A photo stands on its own: no bubble color, frame or padding.
+  bool get _isPhoto =>
+      attachment != null && attachment!.isImage && load != null;
+
+  Widget _photoMessage(BuildContext anchor) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: chatPhotoMaxWidth),
+    child: Column(
+      crossAxisAlignment: fromTeam
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
+      children: [
+        ?_attachmentView(onReact == null ? null : () => _openMenu(anchor)),
+        if (text.isNotEmpty) ...[const SizedBox(height: 4), _box(anchor)],
+        if (time.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+            child: Text(
+              fromTeam ? 'ClicksOne Team · $time' : time,
+              style: const TextStyle(
+                fontSize: 11,
+                color: ClicksoneColors.mutedText,
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  /// The colored bubble around text and files.
+  Widget _box(BuildContext anchor) => Container(
+    constraints: const BoxConstraints(maxWidth: 460),
+    padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+    decoration: BoxDecoration(
+      color: fromTeam ? ClicksoneColors.purple : Colors.white,
+      borderRadius: BorderRadius.only(
+        topLeft: const Radius.circular(16),
+        topRight: const Radius.circular(16),
+        bottomLeft: Radius.circular(fromTeam ? 16 : 4),
+        bottomRight: Radius.circular(fromTeam ? 4 : 16),
+      ),
+      border: fromTeam ? null : Border.all(color: const Color(0xFFEDE8F8)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (!_isPhoto) ...[
+          ?_attachmentView(onReact == null ? null : () => _openMenu(anchor)),
+          if (attachment != null && text.isNotEmpty) const SizedBox(height: 6),
+        ],
+        if (text.isNotEmpty || attachment == null)
+          Text(
+            text,
+            style: TextStyle(
+              color: fromTeam
+                  ? Colors.white
+                  : (faded ? ClicksoneColors.mutedText : ClicksoneColors.text),
+              fontStyle: faded ? FontStyle.italic : null,
+            ),
+          ),
+        if (time.isNotEmpty && !_isPhoto)
+          Text(
+            fromTeam ? 'ClicksOne Team · $time' : time,
+            style: TextStyle(
+              fontSize: 10,
+              color: fromTeam
+                  ? Colors.white.withValues(alpha: 0.7)
+                  : ClicksoneColors.mutedText,
+            ),
+          ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final bubble = Builder(
       builder: (anchor) => GestureDetector(
         onLongPress: onReact == null ? null : () => _openMenu(anchor),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 460),
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-          decoration: BoxDecoration(
-            color: fromTeam ? ClicksoneColors.purple : Colors.white,
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(16),
-              topRight: const Radius.circular(16),
-              bottomLeft: Radius.circular(fromTeam ? 16 : 4),
-              bottomRight: Radius.circular(fromTeam ? 4 : 16),
-            ),
-            border: fromTeam
-                ? null
-                : Border.all(color: const Color(0xFFEDE8F8)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              ?_attachmentView(
-                onReact == null ? null : () => _openMenu(anchor),
-              ),
-              if (attachment != null && text.isNotEmpty)
-                const SizedBox(height: 6),
-              if (text.isNotEmpty || attachment == null)
-                Text(
-                  text,
-                  style: TextStyle(
-                    color: fromTeam
-                        ? Colors.white
-                        : (faded
-                              ? ClicksoneColors.mutedText
-                              : ClicksoneColors.text),
-                    fontStyle: faded ? FontStyle.italic : null,
-                  ),
-                ),
-              if (time.isNotEmpty)
-                Text(
-                  fromTeam ? 'Clicks Team · $time' : time,
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: fromTeam
-                        ? Colors.white.withValues(alpha: 0.7)
-                        : ClicksoneColors.mutedText,
-                  ),
-                ),
-            ],
-          ),
-        ),
+        child: _isPhoto ? _photoMessage(anchor) : _box(anchor),
       ),
     );
     // A small react button beside each message, for mouse users.

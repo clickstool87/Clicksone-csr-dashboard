@@ -31,7 +31,7 @@ class _Remembered extends _Refused {
   Future<CsrMember?> current() async => const CsrMember(
     uid: 'admin-1',
     email: 'clicks@example.com',
-    name: 'Clicks Team',
+    name: 'ClicksOne Team',
     role: 'admin',
   );
 }
@@ -205,7 +205,7 @@ void main() {
           .get();
       expect(notices.docs.map((doc) => doc['title']).toSet(), {
         'Order in progress',
-        'New reply from Clicks Team',
+        'New reply from ClicksOne Team',
       });
     },
   );

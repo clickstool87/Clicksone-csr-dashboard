@@ -74,6 +74,11 @@ class CsrOrder {
   String get id => order.id;
 }
 
+/// A chat's title. Chats made before the team was renamed still have the old
+/// default title saved; any other title is shown as it is.
+String chatTitle(String saved) =>
+    saved == 'Clicks Team' ? 'ClicksOne Team' : saved;
+
 /// One client chat, from `conversations/{id}`.
 class CsrConversation {
   const CsrConversation({
@@ -92,7 +97,7 @@ class CsrConversation {
       CsrConversation(
         id: id,
         userId: data['userId'] as String? ?? '',
-        title: data['title'] as String? ?? 'Chat',
+        title: chatTitle(data['title'] as String? ?? 'Chat'),
         lastMessage: data['lastMessage'] as String? ?? '',
         orderId: data['orderId'] as String? ?? '',
         lastMessageAt: dateFrom(data['lastMessageAt']),

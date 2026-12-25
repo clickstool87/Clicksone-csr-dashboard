@@ -6,6 +6,8 @@ import 'package:clicksone_csr_dashboard/csr/data/csr_auth.dart';
 import 'package:clicksone_csr_dashboard/csr/data/csr_models.dart';
 import 'package:clicksone_csr_dashboard/csr/data/csr_repository.dart';
 import 'package:clicksone_csr_dashboard/csr/data/payment_policy.dart';
+import 'package:clicksone_csr_dashboard/features/messages/data/chat_attachments.dart'
+    show AttachmentUpload;
 
 /// Sample data for tests only (the dashboard itself always uses the live
 /// Firestore data). Changes stay in memory.
@@ -210,6 +212,7 @@ class DemoCsrRepository implements CsrRepository {
     required String mime,
     required Uint8List bytes,
     required bool isImage,
+    AttachmentUpload? upload,
   }) async {
     final id = 'demo-file-${_files.length}';
     _files[id] = bytes;
@@ -738,7 +741,7 @@ class DemoCsrAuth implements CsrAuth {
   static const _member = CsrMember(
     uid: 'demo-csr',
     email: 'csr@demo',
-    name: 'Clicks Team',
+    name: 'ClicksOne Team',
     role: 'admin',
   );
 

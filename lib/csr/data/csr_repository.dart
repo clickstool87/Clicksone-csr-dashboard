@@ -44,16 +44,18 @@ abstract class CsrRepository {
   /// The team has seen that the client accepted a delivery (clears the bell).
   Future<void> markCompletionSeen(CsrOrder order);
 
-  /// Replies in a chat as "Clicks Team" and tells the client.
+  /// Replies in a chat as "ClicksOne Team" and tells the client.
   Future<void> reply(CsrConversation conversation, String text);
 
-  /// Sends a photo or file in a chat as "Clicks Team" and tells the client.
+  /// Sends a photo or file in a chat as "ClicksOne Team" and tells the client.
+  /// Try again with the same [upload] to continue an interrupted one.
   Future<void> sendAttachment(
     CsrConversation conversation, {
     required String name,
     required String mime,
     required Uint8List bytes,
     required bool isImage,
+    AttachmentUpload? upload,
   });
 
   /// The bytes of a photo or file in a chat.
@@ -77,7 +79,7 @@ abstract class CsrRepository {
   /// Every custom offer, newest first.
   Stream<List<ChatOffer>> offers();
 
-  /// Sends a custom offer in a chat as "Clicks Team" and tells the client.
+  /// Sends a custom offer in a chat as "ClicksOne Team" and tells the client.
   Future<void> sendOffer(CsrConversation conversation, OfferDraft draft);
 
   /// Takes back an offer the client has not answered yet.
@@ -309,7 +311,7 @@ class FirestoreCsrRepository implements CsrRepository {
       body: (fresh) =>
           'We received ${fresh.formattedPrice} for your '
           '${fresh.serviceTitle} order ${fresh.number}. '
-          'The Clicks Team is working on it.',
+          'The ClicksOne Team is working on it.',
     );
     await reminders.stop(order.id);
   }
@@ -374,8 +376,14 @@ class FirestoreCsrRepository implements CsrRepository {
     required String mime,
     required Uint8List bytes,
     required bool isImage,
+    AttachmentUpload? upload,
   }) async {
-    final (id, parts) = await _files.save(conversation.id, member.uid, bytes);
+    final (id, parts) = await _files.save(
+      conversation.id,
+      member.uid,
+      bytes,
+      upload: upload,
+    );
     final attachment = MessageAttachment(
       id: id,
       name: name.length > 120 ? name.substring(name.length - 120) : name,
@@ -389,7 +397,8 @@ class FirestoreCsrRepository implements CsrRepository {
       text: attachment.fallbackText,
       attachment: attachment,
       preview: isImage ? 'Sent a photo' : 'Sent a file: ${attachment.name}',
-    );
+      messageId: id,
+    ).timeout(const Duration(seconds: 60));
   }
 
   @override
@@ -417,43 +426,56 @@ class FirestoreCsrRepository implements CsrRepository {
     required String preview,
     MessageAttachment? attachment,
     String? offerId,
-    String notificationTitle = 'New reply from Clicks Team',
+    String? messageId,
+    String notificationTitle = 'New reply from ClicksOne Team',
   }) async {
-    final body = preview;
     final ref = db.collection('conversations').doc(conversation.id);
+    final message = ref.collection('messages').doc(messageId);
+    final notification = db
+        .collection('users')
+        .doc(conversation.userId)
+        .collection('notifications')
+        .doc();
+    final messageData = {
+      'senderId': member.uid,
+      'senderRole': 'team',
+      'text': text,
+      'attachment': ?attachment?.toMap(),
+      'offerId': ?offerId,
+      'createdAt': FieldValue.serverTimestamp(),
+    };
+    final chatData = {
+      'lastMessage': preview,
+      'lastMessageAt': FieldValue.serverTimestamp(),
+      'lastSenderRole': 'team',
+      'unreadForTeam': 0,
+      'unreadForUser': FieldValue.increment(1),
+      'teamTypingAt': null,
+    };
+    final notificationData = {
+      'type': 'message',
+      'title': notificationTitle,
+      'body': preview.length > 140 ? '${preview.substring(0, 140)}…' : preview,
+      'orderId': conversation.orderId,
+      'conversationId': conversation.id,
+      'read': false,
+      'createdAt': FieldValue.serverTimestamp(),
+    };
+    if (messageId != null) {
+      // A retry uses the same attachment message, unread count and notification.
+      await db.runTransaction((transaction) async {
+        if ((await transaction.get(message)).exists) return;
+        transaction.set(message, messageData);
+        transaction.update(ref, chatData);
+        transaction.set(notification, notificationData);
+      });
+      return;
+    }
+
     final batch = db.batch()
-      ..set(ref.collection('messages').doc(), {
-        'senderId': member.uid,
-        'senderRole': 'team',
-        'text': text,
-        'attachment': ?attachment?.toMap(),
-        'offerId': ?offerId,
-        'createdAt': FieldValue.serverTimestamp(),
-      })
-      ..update(ref, {
-        'lastMessage': body,
-        'lastMessageAt': FieldValue.serverTimestamp(),
-        'lastSenderRole': 'team',
-        'unreadForTeam': 0,
-        'unreadForUser': FieldValue.increment(1),
-        'teamTypingAt': null,
-      })
-      ..set(
-        db
-            .collection('users')
-            .doc(conversation.userId)
-            .collection('notifications')
-            .doc(),
-        {
-          'type': 'message',
-          'title': notificationTitle,
-          'body': body.length > 140 ? '${body.substring(0, 140)}…' : body,
-          'orderId': conversation.orderId,
-          'conversationId': conversation.id,
-          'read': false,
-          'createdAt': FieldValue.serverTimestamp(),
-        },
-      );
+      ..set(message, messageData)
+      ..update(ref, chatData)
+      ..set(notification, notificationData);
     await batch.commit();
   }
 
@@ -540,7 +562,7 @@ class FirestoreCsrRepository implements CsrRepository {
       text: offer.chatText,
       offerId: offerRef.id,
       preview: 'Sent you a custom offer',
-      notificationTitle: 'New custom offer from Clicks Team',
+      notificationTitle: 'New custom offer from ClicksOne Team',
     );
   }
 

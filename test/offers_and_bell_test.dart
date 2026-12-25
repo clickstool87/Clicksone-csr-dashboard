@@ -169,7 +169,10 @@ void main() {
           .doc('u1')
           .collection('notifications')
           .get();
-      expect(notices.docs.single['title'], 'New custom offer from Clicks Team');
+      expect(
+        notices.docs.single['title'],
+        'New custom offer from ClicksOne Team',
+      );
       final conversation = await db.collection('conversations').doc('c1').get();
       expect(conversation['unreadForUser'], 1);
 

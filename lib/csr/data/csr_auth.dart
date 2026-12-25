@@ -69,7 +69,8 @@ class FirebaseCsrAuth implements CsrAuth {
     try {
       await user.reload();
       final current = auth.currentUser;
-      if (current == null || current.uid != approvedUid ||
+      if (current == null ||
+          current.uid != approvedUid ||
           current.email?.toLowerCase() != csrAccountEmail ||
           !current.emailVerified) {
         return _deny(user);
@@ -87,7 +88,7 @@ class FirebaseCsrAuth implements CsrAuth {
       return CsrMember(
         uid: current.uid,
         email: current.email!,
-        name: 'Clicks Team',
+        name: 'ClicksOne Team',
         role: 'admin',
       );
     } on FirebaseException catch (error) {

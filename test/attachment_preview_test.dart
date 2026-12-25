@@ -63,11 +63,11 @@ void main() {
   test('Files over the limit are named, not sent', () {
     expect(
       const PickedFiles([], tooBig: ['big.mov']).tooBigMessage,
-      'big.mov is over 5.0 MB and was left out.',
+      'big.mov is over 5 MB and was left out.',
     );
     expect(
       const PickedFiles([], tooBig: ['a.mov', 'b.mov']).tooBigMessage,
-      'a.mov and 1 more are over 5.0 MB and were left out.',
+      'a.mov and 1 more are over 5 MB and were left out.',
     );
     expect(const PickedFiles([]).tooBigMessage, isNull);
   });

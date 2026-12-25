@@ -21,7 +21,7 @@ a CSR does here shows in the client's app straight away.
   search), the open chat in the middle and the client's details on the
   right (orders with us and their status, about: name, email, on Clicksone
   since, from; active services). On a phone the three show one at a time.
-- **Chat**: replies as "Clicks Team"; photos and files (up to 5 MB each,
+- **Chat**: replies as "ClicksOne Team"; photos and files (up to 5 MB each,
   10 per message); emoji; quick replies (suggestions until the team saves its
   own, in `teamQuickReplies`); emoji reactions; typing indicators; unread
   counts and mark-as-read; a switcher when a client has several chats.
@@ -119,6 +119,11 @@ Changing any of these names or fields breaks the mobile app.
 | `offers` | Adds custom offers; withdraws them; marks answers as seen |
 | `teamQuickReplies` | The team's saved quick replies |
 | `services` | Reads the services for Create an offer |
+
+### Attachment size
+
+The team and clients can send files of up to 5 MB each. Larger files are
+rejected before upload. Failed sends can be retried from the chat composer.
 
 ## Folders
 
