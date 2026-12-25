@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../features/orders/models/service_order.dart';
 
 /// The order is no longer in the state the CSR was looking at, e.g. the
@@ -64,4 +66,29 @@ class NoReminderSchedule implements ReminderSchedule {
 
   @override
   Future<void> stop(String orderId) async {}
+}
+
+/// Runs [change] as a Firestore transaction and lets its own exceptions
+/// through. In the browser, Firestore hands an exception thrown inside a
+/// transaction back as a JavaScript error, which no `on Exception` catches.
+Future<void> runOrderTransaction(
+  FirebaseFirestore db,
+  Future<void> Function(Transaction transaction) change,
+) async {
+  Exception? thrown;
+  try {
+    await db.runTransaction((transaction) async {
+      thrown = null;
+      try {
+        await change(transaction);
+      } on Exception catch (error) {
+        thrown = error;
+        rethrow;
+      }
+    });
+  } catch (_) {
+    final original = thrown;
+    if (original != null) throw original;
+    rethrow;
+  }
 }

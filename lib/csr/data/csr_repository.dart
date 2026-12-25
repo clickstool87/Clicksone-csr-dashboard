@@ -225,7 +225,7 @@ class FirestoreCsrRepository implements CsrRepository {
     required String title,
     required String Function(ServiceOrder fresh) body,
   }) =>
-      db.runTransaction((transaction) async {
+      runOrderTransaction(db, (transaction) async {
         final ref = db.collection('orders').doc(order.id);
         final data = (await transaction.get(ref)).data();
         if (data == null) throw const OrderChangedException();
