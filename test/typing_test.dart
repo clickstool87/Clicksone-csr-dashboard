@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clicksone_csr_dashboard/csr/csr_app.dart';
 import 'package:clicksone_csr_dashboard/csr/data/csr_models.dart';
 import 'package:flutter/material.dart';
@@ -18,11 +20,10 @@ DateTime ago(int seconds) =>
     DateTime.now().subtract(Duration(seconds: seconds));
 
 class _TypingRepository extends DemoCsrRepository {
-  final typedAt = ago(4);
+  final live = StreamController<List<CsrConversation>>();
 
   @override
-  Stream<List<CsrConversation>> conversations() =>
-      Stream.value([chat(typedAt: typedAt, sentAt: ago(60))]);
+  Stream<List<CsrConversation>> conversations() => live.stream;
 }
 
 void main() {
@@ -44,6 +45,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final repository = _TypingRepository();
+    repository.live.add([chat()]);
     await tester.pumpWidget(
       CsrApp(auth: DemoCsrAuth(), repositoryFor: (_) => repository),
     );
@@ -51,13 +53,14 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('csr-sign-in')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('client-demo-ayesha')));
+    repository.live.add([chat(typedAt: DateTime.now(), sentAt: ago(60))]);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
     expect(find.text('Typing...'), findsWidgets);
 
     // No new data arrives; only time passes.
     await tester.runAsync(
-      () => Future<void>.delayed(const Duration(seconds: 3)),
+      () => Future<void>.delayed(const Duration(seconds: 6)),
     );
     await tester.pump(const Duration(seconds: 1));
     await tester.pump();
