@@ -85,7 +85,10 @@ rules out of it and makes browsers check for new versions. For another
 address, change `--base-href` (use `/` for the top of a domain). Email links
 follow it by themselves.
 
-A build made without `csr_web.json` shows an error page.
+A build made without `csr_web.json`, or without `CSR_APPROVED_UID` in it,
+shows an error page. `CSR_APPROVED_UID` is the user id of the one team
+account that may open the dashboard; it must match the id in the Firestore
+rules.
 
 ## Firebase
 
