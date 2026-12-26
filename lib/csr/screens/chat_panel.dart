@@ -515,8 +515,10 @@ class _ThreadState extends State<ChatThread> {
                 minLines: 1,
                 maxLines: 5,
                 textInputAction: TextInputAction.send,
-                onChanged: (_) =>
-                    unawaited(widget.repository.typing(widget.chat.id)),
+                onChanged: (text) {
+                  if (text.trim().isEmpty) return;
+                  unawaited(widget.repository.typing(widget.chat.id));
+                },
                 onSubmitted: (_) => _send(),
                 decoration: InputDecoration(
                   hintText: _staged.isEmpty

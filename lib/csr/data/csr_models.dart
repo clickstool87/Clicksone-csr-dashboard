@@ -116,10 +116,17 @@ class CsrConversation {
   final bool lastFromTeam;
   final DateTime? customerTypingAt;
 
-  /// The client typed in the last few seconds.
+  /// The client typed in the last few seconds and has not sent it yet: a
+  /// message newer than the typing signal means they are done.
   bool get clientTyping {
     final at = customerTypingAt;
-    return at != null && DateTime.now().difference(at).inSeconds < 6;
+    if (at == null) return false;
+    final sent = lastMessageAt;
+    if (sent != null && !at.isAfter(sent)) return false;
+    // Allows a little clock difference between this computer and the server.
+    final age = DateTime.now().difference(at);
+    return age < const Duration(seconds: 6) &&
+        age > const Duration(seconds: -30);
   }
 }
 

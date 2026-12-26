@@ -197,6 +197,8 @@ class _CsrShellState extends State<CsrShell> {
   final _loaded = <String>{};
   String? _error;
   final _subscriptions = <StreamSubscription<Object?>>[];
+  late final Timer _typingClock;
+  bool _typingShown = false;
 
   @override
   void initState() {
@@ -214,6 +216,12 @@ class _CsrShellState extends State<CsrShell> {
 
     void quiet(Object _) {}
 
+    // Nothing arrives when someone stops typing: hide "Typing..." in time.
+    _typingClock = Timer.periodic(const Duration(seconds: 1), (_) {
+      final typing = _conversations.any((chat) => chat.clientTyping);
+      if (_typingShown && !typing) setState(() {});
+      _typingShown = typing;
+    });
     _subscriptions
       ..add(
         repository.orders().listen(
@@ -228,6 +236,7 @@ class _CsrShellState extends State<CsrShell> {
         repository.conversations().listen(
           (list) => setState(() {
             _conversations = list;
+            _typingShown = list.any((chat) => chat.clientTyping);
             _loaded.add('chats');
           }),
           onError: failed,
@@ -261,6 +270,7 @@ class _CsrShellState extends State<CsrShell> {
 
   @override
   void dispose() {
+    _typingClock.cancel();
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
