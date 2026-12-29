@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/theme.dart';
 import '../data/csr_models.dart';
 import '../data/csr_repository.dart';
+import '../data/notice_dismissals.dart';
 import '../data/payment_policy.dart';
 import 'chat_panel.dart';
 import 'client_details.dart';
@@ -103,6 +104,8 @@ class CsrData {
                       '${chat.unreadForTeam == 1 ? 'a message' : '${chat.unreadForTeam} messages'}',
             body: chat.lastMessage,
             at: chat.lastMessageAt ?? DateTime.now(),
+            sourceAt:
+                chat.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0),
           ),
       for (final offer in offers)
         if (!offer.teamSeen &&
@@ -157,6 +160,7 @@ class CsrData {
                 '${order.order.serviceTitle} ${order.order.number} is '
                 'completed.',
             at: order.order.completedAt ?? DateTime.now(),
+            sourceAt: order.order.completedAt ?? order.order.createdAt,
             completed: order,
           ),
     ]..sort((a, b) => b.at.compareTo(a.at));
@@ -200,11 +204,70 @@ class _CsrShellState extends State<CsrShell> {
   final _subscriptions = <StreamSubscription<Object?>>[];
   late final Timer _typingClock;
   bool _typingShown = false;
+  late final NoticeDismissals _dismissals;
+  DateTime? _clearedThrough;
+
+  bool _showsNotice(TeamNotice notice) {
+    final cutoff = _clearedThrough;
+    return cutoff == null || notice.eventAt.isAfter(cutoff);
+  }
+
+  Future<void> _clearNotices() async {
+    // Capture the cutoff when confirmation opens. New events arriving while
+    // the user decides are still visible, even for the same conversation.
+    final cutoff = DateTime.now();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Clear all notifications?'),
+        content: const Text(
+          'This will clear all notifications from your notification panel.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('csr-clear-notices-confirm'),
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Clear All'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final saved = _dismissals.clearThrough(cutoff);
+      setState(() => _clearedThrough = saved);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Notifications cleared.')),
+      );
+    } on Object {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Could not clear notifications on this browser.'),
+        ),
+      );
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     final repository = widget.repository;
+    _dismissals = NoticeDismissals(
+      projectId: repository is FirestoreCsrRepository
+          ? repository.db.app.options.projectId
+          : 'clicksone-csr-local-preview',
+      accountId: widget.member.uid,
+    );
+    try {
+      _clearedThrough = _dismissals.read();
+    } on Object {
+      // The notification panel is still available without browser storage.
+    }
     void failed(Object error) {
       if (mounted) {
         setState(
@@ -540,7 +603,8 @@ class _CsrShellState extends State<CsrShell> {
           children: [
             _TopBar(
               member: widget.member,
-              notices: data.notices,
+              notices: data.notices.where(_showsNotice).toList(),
+              onClearNotices: _clearNotices,
               onOpenNotice: _openNotice,
               onSignOut: widget.onSignOut,
             ),
@@ -604,12 +668,14 @@ class _TopBar extends StatelessWidget {
     required this.member,
     required this.notices,
     required this.onOpenNotice,
+    required this.onClearNotices,
     required this.onSignOut,
   });
 
   final CsrMember member;
   final List<TeamNotice> notices;
   final ValueChanged<TeamNotice> onOpenNotice;
+  final VoidCallback onClearNotices;
   final Future<void> Function() onSignOut;
 
   @override
@@ -643,7 +709,11 @@ class _TopBar extends StatelessWidget {
             ],
           ),
         ),
-        NotificationBell(notices: notices, onOpen: onOpenNotice),
+        NotificationBell(
+          notices: notices,
+          onOpen: onOpenNotice,
+          onClear: onClearNotices,
+        ),
         const SizedBox(width: 6),
         Tooltip(
           message: member.email,

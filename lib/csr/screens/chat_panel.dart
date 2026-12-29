@@ -15,6 +15,7 @@ import '../data/csr_repository.dart';
 import 'csr_shell.dart';
 import 'emoji_picker.dart';
 import 'offer_dialogs.dart';
+import 'reply_quote.dart';
 import 'csr_widgets.dart';
 
 /// The open chat in the middle of the page: messages, offers and the reply
@@ -57,6 +58,8 @@ class _ThreadState extends State<ChatThread> {
     widget.chat.id,
   );
   bool _sending = false;
+  bool _locatingQuote = false;
+  final _quoteAnchors = <String, GlobalKey>{};
 
   /// Photos and files picked but not sent: shown above the reply box so a
   /// wrong pick can be removed before Send.
@@ -203,7 +206,16 @@ class _ThreadState extends State<ChatThread> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (reply || deleting)
+                  if (reply) ...[
+                    ReplyInset(
+                      CsrReplyQuote.original(
+                        message,
+                        widget.data.client(widget.chat.userId).name,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (deleting)
                     Text(quote, maxLines: 3, overflow: TextOverflow.ellipsis),
                   if (deleting)
                     const Text(
@@ -394,7 +406,42 @@ class _ThreadState extends State<ChatThread> {
     return false;
   }
 
+  Future<void> _openQuote(String id, int from, int to) async {
+    if (_locatingQuote || !_scroll.hasClients) return;
+    _locatingQuote = true;
+    _pinned = false;
+    try {
+      for (
+        var step = 0;
+        step < (from - to).abs() + 2 && mounted && _scroll.hasClients;
+        step++
+      ) {
+        final target = _quoteAnchors[id]?.currentContext;
+        if (target != null && target.mounted) {
+          await Scrollable.ensureVisible(
+            target,
+            alignment: 0.25,
+            duration: const Duration(milliseconds: 220),
+          );
+          return;
+        }
+        final metrics = _scroll.position;
+        final direction = to < from ? -1 : 1;
+        final next =
+            (metrics.pixels + direction * metrics.viewportDimension * 0.8)
+                .clamp(metrics.minScrollExtent, metrics.maxScrollExtent);
+        if (next == metrics.pixels) break;
+        _scroll.jumpTo(next);
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      _say('The original message is outside the current view.');
+    } finally {
+      _locatingQuote = false;
+    }
+  }
+
   void _toBottom() {
+    if (_locatingQuote) return;
     _pinned = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
@@ -481,7 +528,15 @@ class _ThreadState extends State<ChatThread> {
               if (messages == null) {
                 return const Center(child: CircularProgressIndicator());
               }
-              _toBottom();
+              if (_pinned) _toBottom();
+              final byId = {
+                for (final message in messages) message.id: message,
+              };
+              final indices = {
+                for (var i = 0; i < messages.length; i++) messages[i].id: i,
+              };
+              _quoteAnchors.removeWhere((id, _) => !byId.containsKey(id));
+              final clientName = widget.data.client(widget.chat.userId).name;
               // A file that just arrived is not also shown as uploading.
               final arrived = {for (final message in messages) message.id};
               final uploading = [
@@ -534,6 +589,10 @@ class _ThreadState extends State<ChatThread> {
                       if (offerId != null) {
                         final offer = widget.data.offer(offerId);
                         return Align(
+                          key: _quoteAnchors.putIfAbsent(
+                            message.id,
+                            GlobalKey.new,
+                          ),
                           alignment: Alignment.centerRight,
                           child: Padding(
                             padding: const EdgeInsets.only(bottom: 12),
@@ -572,26 +631,55 @@ class _ThreadState extends State<ChatThread> {
                         );
                       }
                       final attachment = message.attachment;
-                      return _Bubble(
-                        key: ValueKey('csr-message-${message.id}'),
-                        text: message.visibleText,
-                        fromTeam: message.fromTeam,
-                        time: message.edited && !message.deleted
-                            ? 'Edited · ${timeAgo(message.at)}'
-                            : timeAgo(message.at),
-                        options: message.deleted ? null : _options(message),
-                        reactions: message.reactions,
-                        myId: widget.repository.memberId,
-                        onReact: message.deleted
-                            ? null
-                            : (emoji) => _react(message.id, emoji),
-                        attachment: attachment,
-                        load: attachment == null
-                            ? null
-                            : () => widget.repository.attachmentBytes(
-                                widget.chat.id,
-                                attachment,
-                              ),
+                      final (body, quote) = CsrReplyQuote.display(
+                        message,
+                        messages,
+                        i,
+                        byId,
+                        clientName,
+                      );
+                      final originalIndex = indices[quote?.originalId];
+                      return KeyedSubtree(
+                        key: _quoteAnchors.putIfAbsent(
+                          message.id,
+                          GlobalKey.new,
+                        ),
+                        child: _Bubble(
+                          key: ValueKey('csr-message-${message.id}'),
+                          text: body,
+                          quote: quote == null
+                              ? null
+                              : ReplyInset(
+                                  quote,
+                                  outgoing: message.fromTeam,
+                                  onOpen:
+                                      originalIndex == null ||
+                                          originalIndex == i
+                                      ? null
+                                      : () => _openQuote(
+                                          quote.originalId!,
+                                          i,
+                                          originalIndex,
+                                        ),
+                                ),
+                          fromTeam: message.fromTeam,
+                          time: message.edited && !message.deleted
+                              ? 'Edited · ${timeAgo(message.at)}'
+                              : timeAgo(message.at),
+                          options: message.deleted ? null : _options(message),
+                          reactions: message.reactions,
+                          myId: widget.repository.memberId,
+                          onReact: message.deleted
+                              ? null
+                              : (emoji) => _react(message.id, emoji),
+                          attachment: attachment,
+                          load: attachment == null
+                              ? null
+                              : () => widget.repository.attachmentBytes(
+                                  widget.chat.id,
+                                  attachment,
+                                ),
+                        ),
                       );
                     },
                   ),
@@ -728,11 +816,13 @@ class _Bubble extends StatelessWidget {
     this.reactions = const {},
     this.myId,
     this.options,
+    this.quote,
     this.onReact,
     super.key,
   });
 
   final Widget? options;
+  final Widget? quote;
 
   /// Emoji reactions by user id, and this team member's id.
   final Map<String, String> reactions;
@@ -811,7 +901,10 @@ class _Bubble extends StatelessWidget {
           : CrossAxisAlignment.start,
       children: [
         ?_attachmentView(onReact == null ? null : () => _openMenu(anchor)),
-        if (text.isNotEmpty) ...[const SizedBox(height: 4), _box(anchor)],
+        if (text.isNotEmpty || quote != null) ...[
+          const SizedBox(height: 4),
+          _box(anchor),
+        ],
         if (time.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
@@ -829,7 +922,10 @@ class _Bubble extends StatelessWidget {
 
   /// The colored bubble around text and files.
   Widget _box(BuildContext anchor) => Container(
-    constraints: const BoxConstraints(maxWidth: 460),
+    key: quote == null ? null : const ValueKey('csr-reply-bubble'),
+    constraints: quote == null
+        ? const BoxConstraints(maxWidth: 460)
+        : const BoxConstraints(minWidth: 204, maxWidth: 370),
     padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
     decoration: BoxDecoration(
       color: fromTeam ? ClicksoneColors.purple : Colors.white,
@@ -842,8 +938,11 @@ class _Bubble extends StatelessWidget {
       border: fromTeam ? null : Border.all(color: const Color(0xFFEDE8F8)),
     ),
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
+      crossAxisAlignment: quote == null
+          ? CrossAxisAlignment.end
+          : CrossAxisAlignment.start,
       children: [
+        if (quote case final inset?) ...[inset, const SizedBox(height: 7)],
         if (!_isPhoto) ...[
           ?_attachmentView(onReact == null ? null : () => _openMenu(anchor)),
           if (attachment != null && text.isNotEmpty) const SizedBox(height: 6),
@@ -858,16 +957,24 @@ class _Bubble extends StatelessWidget {
               fontStyle: faded ? FontStyle.italic : null,
             ),
           ),
-        if (time.isNotEmpty && !_isPhoto)
-          Text(
-            fromTeam ? 'ClicksOne Team · $time' : time,
-            style: TextStyle(
-              fontSize: 10,
-              color: fromTeam
-                  ? Colors.white.withValues(alpha: 0.7)
-                  : ClicksoneColors.mutedText,
+        if (time.isNotEmpty && !_isPhoto) ...[
+          if (quote != null) const SizedBox(height: 3),
+          Align(
+            alignment: fromTeam || quote == null
+                ? Alignment.centerRight
+                : Alignment.centerLeft,
+            widthFactor: 1,
+            child: Text(
+              fromTeam ? 'ClicksOne Team · $time' : time,
+              style: TextStyle(
+                fontSize: 10,
+                color: fromTeam
+                    ? Colors.white.withValues(alpha: 0.7)
+                    : ClicksoneColors.mutedText,
+              ),
             ),
           ),
+        ],
       ],
     ),
   );

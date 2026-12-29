@@ -187,6 +187,7 @@ class DemoCsrRepository implements CsrRepository {
 
   /// Adds an order, for tests that need one in a certain state.
   void addOrder(CsrOrder order) {
+    _orders.removeWhere((item) => item.id == order.id);
     _orders.insert(0, order);
     _changed.add(null);
   }

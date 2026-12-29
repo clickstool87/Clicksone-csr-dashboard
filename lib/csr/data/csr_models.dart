@@ -141,6 +141,8 @@ class CsrMessage {
     required this.fromTeam,
     required this.at,
     this.senderId = '',
+    this.replyTo,
+    this.system = false,
     this.edited = false,
     this.deleted = false,
     this.attachment,
@@ -153,6 +155,8 @@ class CsrMessage {
         id: id,
         text: data['text'] as String? ?? '',
         senderId: data['senderId'] as String? ?? '',
+        replyTo: data['replyTo'] is String ? data['replyTo'] as String : null,
+        system: data.containsKey('system') || data.containsKey('type'),
         edited: data['editedAt'] != null,
         deleted: data['deletedAt'] != null,
         fromTeam: data['senderRole'] == 'team',
@@ -166,6 +170,8 @@ class CsrMessage {
   final String text;
   final bool fromTeam;
   final String senderId;
+  final String? replyTo;
+  final bool system;
   final bool edited;
   final bool deleted;
 
@@ -306,6 +312,7 @@ class TeamNotice {
     this.payment = false,
     this.revision = false,
     this.completed,
+    this.sourceAt,
   });
 
   final String id;
@@ -314,6 +321,11 @@ class TeamNotice {
   final String body;
   final DateTime at;
   final String? conversationId;
+
+  /// Stable event time when the display time requires a legacy fallback.
+  final DateTime? sourceAt;
+
+  DateTime get eventAt => sourceAt ?? at;
 
   /// The answered offer, when this notice is about one.
   final ChatOffer? offer;
