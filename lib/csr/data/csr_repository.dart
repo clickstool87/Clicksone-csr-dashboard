@@ -47,6 +47,13 @@ abstract class CsrRepository {
   /// Replies in a chat as "ClicksOne Team" and tells the client.
   Future<void> reply(CsrConversation conversation, String text);
 
+  /// A null replacement removes the message from the chat.
+  Future<void> changeMessage(
+    String chatId,
+    CsrMessage original,
+    String? replacement,
+  );
+
   /// Sends a photo or file in a chat as "ClicksOne Team" and tells the client.
   /// Try again with the same [upload] to continue an interrupted one.
   Future<void> sendAttachment(
@@ -367,6 +374,46 @@ class FirestoreCsrRepository implements CsrRepository {
     await _post(conversation, text: body, preview: body);
   }
 
+  @override
+  Future<void> changeMessage(
+    String chatId,
+    CsrMessage original,
+    String? replacement,
+  ) async {
+    final chat = db.collection('conversations').doc(chatId);
+    final ref = chat.collection('messages').doc(original.id);
+    final body = replacement?.trim() ?? 'Message deleted';
+    if (body.isEmpty || body.length > 2000) throw const FormatException();
+    await db.runTransaction((tx) async {
+      final data = (await tx.get(ref)).data();
+      final summary = (await tx.get(chat)).data();
+      if (data == null || summary == null || data['createdAt'] == null) {
+        throw StateError('Missing message');
+      }
+      final fresh = CsrMessage.fromMap(original.id, data);
+      if (!fresh.canChange(memberId) ||
+          original.text != fresh.text ||
+          (replacement != null && fresh.attachment != null)) {
+        throw StateError('Message changed or time expired');
+      }
+      tx.update(ref, {
+        'text': body,
+        if (replacement == null) ...{
+          'deletedAt': FieldValue.serverTimestamp(),
+          'attachment': FieldValue.delete(),
+          'reactions': FieldValue.delete(),
+        } else
+          'editedAt': FieldValue.serverTimestamp(),
+      });
+      if (summary['lastSenderRole'] == 'team' &&
+          (summary['lastTeamMessageId'] == original.id ||
+              (summary['lastTeamMessageId'] == null &&
+                  summary['lastMessageAt'] == data['createdAt']))) {
+        tx.update(chat, {'lastMessage': body});
+      }
+    });
+  }
+
   late final _files = FirestoreAttachmentStore(db);
 
   @override
@@ -448,6 +495,7 @@ class FirestoreCsrRepository implements CsrRepository {
       'lastMessage': preview,
       'lastMessageAt': FieldValue.serverTimestamp(),
       'lastSenderRole': 'team',
+      'lastTeamMessageId': message.id,
       'unreadForTeam': 0,
       'unreadForUser': FieldValue.increment(1),
       'teamTypingAt': null,

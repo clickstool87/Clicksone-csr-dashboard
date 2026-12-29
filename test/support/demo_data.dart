@@ -254,6 +254,9 @@ class DemoCsrRepository implements CsrRepository {
     }
     list[i] = CsrMessage(
       id: old.id,
+      senderId: old.senderId,
+      edited: old.edited,
+      deleted: old.deleted,
       text: old.text,
       fromTeam: old.fromTeam,
       at: old.at,
@@ -285,6 +288,7 @@ class DemoCsrRepository implements CsrRepository {
       CsrMessage(
         id: 'm${list.length}',
         text: body,
+        senderId: memberId,
         fromTeam: true,
         at: now,
         attachment: attachment,
@@ -303,6 +307,43 @@ class DemoCsrRepository implements CsrRepository {
         lastFromTeam: true,
       ),
     );
+  }
+
+  @override
+  Future<void> changeMessage(
+    String chatId,
+    CsrMessage original,
+    String? replacement,
+  ) async {
+    final list = _messages[chatId]!;
+    final i = list.indexWhere((m) => m.id == original.id);
+    final old = list[i];
+    if (!old.canChange(memberId)) throw StateError('Expired');
+    list[i] = CsrMessage(
+      id: old.id,
+      at: old.at,
+      fromTeam: true,
+      senderId: memberId,
+      text: replacement ?? 'Message deleted',
+      edited: replacement != null,
+      deleted: replacement == null,
+    );
+    if (i == list.length - 1) {
+      _replace(
+        chatId,
+        (chat) => CsrConversation(
+          id: chat.id,
+          userId: chat.userId,
+          title: chat.title,
+          orderId: chat.orderId,
+          lastMessage: list[i].text,
+          lastMessageAt: chat.lastMessageAt,
+          lastFromTeam: true,
+        ),
+      );
+    } else {
+      _changed.add(null);
+    }
   }
 
   @override

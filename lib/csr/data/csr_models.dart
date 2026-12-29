@@ -116,6 +116,9 @@ class CsrConversation {
   final bool lastFromTeam;
   final DateTime? customerTypingAt;
 
+  bool get needsReply =>
+      !lastFromTeam && (lastMessage.trim().isNotEmpty || unreadForTeam > 0);
+
   /// The client typed in the last few seconds and has not sent it yet: a
   /// message newer than the typing signal means they are done.
   bool get clientTyping {
@@ -137,6 +140,9 @@ class CsrMessage {
     required this.text,
     required this.fromTeam,
     required this.at,
+    this.senderId = '',
+    this.edited = false,
+    this.deleted = false,
     this.attachment,
     this.reactions = const {},
     this.offerId,
@@ -146,6 +152,9 @@ class CsrMessage {
       CsrMessage(
         id: id,
         text: data['text'] as String? ?? '',
+        senderId: data['senderId'] as String? ?? '',
+        edited: data['editedAt'] != null,
+        deleted: data['deletedAt'] != null,
         fromTeam: data['senderRole'] == 'team',
         at: dateFrom(data['createdAt']) ?? DateTime.now(),
         attachment: MessageAttachment.fromMap(data['attachment']),
@@ -156,6 +165,21 @@ class CsrMessage {
   final String id;
   final String text;
   final bool fromTeam;
+  final String senderId;
+  final bool edited;
+  final bool deleted;
+
+  bool canChange(String uid, {DateTime? now}) {
+    final age = (now ?? DateTime.now()).difference(at);
+    return fromTeam &&
+        uid.isNotEmpty &&
+        uid == senderId &&
+        !deleted &&
+        offerId == null &&
+        !age.isNegative &&
+        age < const Duration(minutes: 15);
+  }
+
   final DateTime at;
 
   /// A photo or file sent in this message.

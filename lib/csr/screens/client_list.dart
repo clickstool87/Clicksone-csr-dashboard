@@ -17,7 +17,7 @@ class ClientList extends StatefulWidget {
 
   final CsrData data;
   final String? selected;
-  final ValueChanged<String> onSelect;
+  final void Function(String, String?) onSelect;
 
   @override
   State<ClientList> createState() => _ClientListState();
@@ -26,12 +26,14 @@ class ClientList extends StatefulWidget {
 class _ClientListState extends State<ClientList> {
   String _search = '';
   bool _unreadOnly = false;
+  bool _waiting = false;
 
   List<_Entry> get _entries {
     final data = widget.data;
     final latest = <String, CsrConversation>{};
     final unread = <String, int>{};
     for (final chat in data.conversations) {
+      if (_waiting && !chat.needsReply) continue;
       final seen = latest[chat.userId];
       final at = chat.lastMessageAt ?? DateTime(2000);
       if (seen == null || (seen.lastMessageAt ?? DateTime(2000)).isBefore(at)) {
@@ -42,7 +44,8 @@ class _ClientListState extends State<ClientList> {
     final query = _search.trim().toLowerCase();
     final entries = [
       for (final client in data.allClients)
-        if ((query.isEmpty ||
+        if ((!_waiting || latest.containsKey(client.uid)) &&
+            (query.isEmpty ||
                 '${client.name} ${client.email} ${latest[client.uid]?.lastMessage ?? ''}'
                     .toLowerCase()
                     .contains(query)) &&
@@ -67,6 +70,11 @@ class _ClientListState extends State<ClientList> {
   @override
   Widget build(BuildContext context) {
     final entries = _entries;
+    final count = widget.data.conversations
+        .where((c) => c.needsReply)
+        .map((c) => c.userId)
+        .toSet()
+        .length;
     return ColoredBox(
       color: Colors.white,
       child: Column(
@@ -85,9 +93,27 @@ class _ClientListState extends State<ClientList> {
                   key: const ValueKey('clients-unread'),
                   label: const Text('Unread'),
                   selected: _unreadOnly,
-                  onSelected: (value) => setState(() => _unreadOnly = value),
+                  onSelected: (value) => setState(() {
+                    _unreadOnly = value;
+                    _waiting = false;
+                  }),
                 ),
               ],
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: FilterChip(
+                key: const ValueKey('clients-waiting'),
+                label: Text('Needs Reply ($count)'),
+                selected: _waiting,
+                onSelected: (v) => setState(() {
+                  _waiting = v;
+                  _unreadOnly = false;
+                }),
+              ),
             ),
           ),
           Padding(
@@ -104,13 +130,20 @@ class _ClientListState extends State<ClientList> {
           ),
           Expanded(
             child: entries.isEmpty
-                ? const EmptyNote('No clients here.')
+                ? EmptyNote(
+                    _waiting
+                        ? 'No matching clients need a reply.'
+                        : 'No clients here.',
+                  )
                 : ListView.builder(
                     itemCount: entries.length,
                     itemBuilder: (context, i) => _ClientRow(
                       entry: entries[i],
                       selected: entries[i].client.uid == widget.selected,
-                      onTap: () => widget.onSelect(entries[i].client.uid),
+                      onTap: () => widget.onSelect(
+                        entries[i].client.uid,
+                        _waiting ? entries[i].chat?.id : null,
+                      ),
                     ),
                   ),
           ),

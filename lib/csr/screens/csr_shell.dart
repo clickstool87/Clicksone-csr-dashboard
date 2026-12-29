@@ -92,14 +92,15 @@ class CsrData {
   List<TeamNotice> get notices {
     final list = <TeamNotice>[
       for (final chat in conversations)
-        if (chat.unreadForTeam > 0)
+        if (chat.unreadForTeam > 0 || chat.needsReply)
           TeamNotice(
             id: 'chat-${chat.id}',
             userId: chat.userId,
             conversationId: chat.id,
-            title:
-                '${client(chat.userId).name} sent '
-                '${chat.unreadForTeam == 1 ? 'a message' : '${chat.unreadForTeam} messages'}',
+            title: chat.unreadForTeam == 0
+                ? 'Needs Reply · ${client(chat.userId).name}'
+                : '${client(chat.userId).name} sent '
+                      '${chat.unreadForTeam == 1 ? 'a message' : '${chat.unreadForTeam} messages'}',
             body: chat.lastMessage,
             at: chat.lastMessageAt ?? DateTime.now(),
           ),
@@ -287,9 +288,6 @@ class _CsrShellState extends State<CsrShell> {
     loaded: _loaded.length >= 2,
   );
 
-  /// Opens a client: the chosen chat, else their latest chat with unread
-  /// messages, else their latest chat. All of the client's chats count as
-  /// read then, so their number goes from the list and the bell.
   void _openClient(String uid, {String? chat}) {
     final chats = _data.chatsOf(uid);
     final unread = chats.where((c) => c.unreadForTeam > 0).firstOrNull;
@@ -297,6 +295,7 @@ class _CsrShellState extends State<CsrShell> {
       _client = uid;
       _chat = chat ?? unread?.id ?? chats.firstOrNull?.id;
     });
+    // Keep the existing client-wide read receipt. Reply state is per chat.
     for (final c in chats) {
       if (c.unreadForTeam > 0) {
         unawaited(widget.repository.markRead(c.id).catchError((_) {}));
@@ -466,7 +465,7 @@ class _CsrShellState extends State<CsrShell> {
     final list = ClientList(
       data: data,
       selected: _client,
-      onSelect: (uid) => _openClient(uid),
+      onSelect: (uid, chat) => _openClient(uid, chat: chat),
     );
     final details = client == null
         ? null

@@ -167,6 +167,111 @@ class _ThreadState extends State<ChatThread> {
     }
   }
 
+  Widget _options(CsrMessage message) => PopupMenuButton<String>(
+    key: ValueKey('options-${message.id}'),
+    tooltip: 'Message options',
+    icon: const Icon(Icons.more_horiz, size: 19),
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 128),
+    itemBuilder: (_) => [
+      const PopupMenuItem(value: 'Reply', child: Text('Reply')),
+      if (message.canChange(widget.repository.memberId)) ...[
+        if (message.attachment == null)
+          const PopupMenuItem(value: 'Edit', child: Text('Edit')),
+        const PopupMenuItem(value: 'Delete', child: Text('Delete')),
+      ],
+    ],
+    onSelected: (action) => _messageAction(message, action),
+  );
+
+  Future<void> _messageAction(CsrMessage message, String action) async {
+    final reply = action == 'Reply';
+    final deleting = action == 'Delete';
+    final snippet = message.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final quote = snippet.characters.take(100).toString();
+    final prefix = reply ? '↪ “$quote”\n' : '';
+    var draft = action == 'Edit' ? message.text : '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: Text(deleting ? 'Delete message?' : action),
+          content: SizedBox(
+            width: 390,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (reply || deleting)
+                    Text(quote, maxLines: 3, overflow: TextOverflow.ellipsis),
+                  if (deleting)
+                    const Text(
+                      'This replaces the message in chat. Copies in notifications or downloads may remain.',
+                    )
+                  else
+                    TextFormField(
+                      initialValue: draft,
+                      autofocus: true,
+                      minLines: 2,
+                      maxLines: 6,
+                      maxLength: 2000 - prefix.length,
+                      onChanged: (v) => refresh(() => draft = v),
+                      decoration: const InputDecoration(
+                        hintText: 'Write a message',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed:
+                  !deleting &&
+                      (draft.trim().isEmpty ||
+                          draft.length + prefix.length > 2000)
+                  ? null
+                  : () => Navigator.pop(dialog, draft.trim()),
+              child: Text(
+                reply
+                    ? 'Send'
+                    : deleting
+                    ? 'Delete'
+                    : 'Save',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    try {
+      if (reply) {
+        await widget.repository.reply(widget.chat, '$prefix$result');
+        if (mounted) _toBottom();
+      } else {
+        await widget.repository.changeMessage(
+          widget.chat.id,
+          message,
+          deleting ? null : result,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        _say(
+          reply
+              ? 'Reply failed. Please try again.'
+              : 'Could not change the message. Check permissions and the 15-minute limit.',
+        );
+      }
+    }
+  }
+
   Future<void> _react(String messageId, String? emoji) async {
     try {
       await widget.repository.react(widget.chat.id, messageId, emoji);
@@ -452,6 +557,7 @@ class _ThreadState extends State<ChatThread> {
                                       ),
                                     ],
                                   ),
+                                _options(message),
                                 const SizedBox(height: 4),
                                 Text(
                                   'ClicksOne Team · ${timeAgo(message.at)}',
@@ -470,10 +576,15 @@ class _ThreadState extends State<ChatThread> {
                         key: ValueKey('csr-message-${message.id}'),
                         text: message.visibleText,
                         fromTeam: message.fromTeam,
-                        time: timeAgo(message.at),
+                        time: message.edited && !message.deleted
+                            ? 'Edited · ${timeAgo(message.at)}'
+                            : timeAgo(message.at),
+                        options: message.deleted ? null : _options(message),
                         reactions: message.reactions,
                         myId: widget.repository.memberId,
-                        onReact: (emoji) => _react(message.id, emoji),
+                        onReact: message.deleted
+                            ? null
+                            : (emoji) => _react(message.id, emoji),
                         attachment: attachment,
                         load: attachment == null
                             ? null
@@ -616,9 +727,12 @@ class _Bubble extends StatelessWidget {
     this.progress,
     this.reactions = const {},
     this.myId,
+    this.options,
     this.onReact,
     super.key,
   });
+
+  final Widget? options;
 
   /// Emoji reactions by user id, and this team member's id.
   final Map<String, String> reactions;
@@ -805,9 +919,11 @@ class _Bubble extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (fromTeam) ?options,
                   if (fromTeam) ?reactButton,
                   Flexible(child: bubble),
                   if (!fromTeam) ?reactButton,
+                  if (!fromTeam) ?options,
                 ],
               ),
               if (reactions.isNotEmpty)
