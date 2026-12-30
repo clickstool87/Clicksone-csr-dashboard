@@ -1,9 +1,24 @@
+import 'package:clicksone_csr_dashboard/csr/data/alert_stub.dart'
+    if (dart.library.js_interop) 'package:clicksone_csr_dashboard/csr/data/alert_web.dart';
 import 'package:clicksone_csr_dashboard/csr/data/alert_feed.dart';
 import 'package:clicksone_csr_dashboard/csr/data/website_inquiries.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Disposing during overlapping audio unlocks leaves no timer', (
+    tester,
+  ) async {
+    final player = AlertPlayer();
+    final first = player.unlock();
+    final second = player.unlock();
+    player.dispose();
+    await tester.pump();
+    expect(await first, await second);
+    expect(player.ready, isFalse);
+    expect(await player.unlock(), isFalse);
+  });
+
   test('Only new events ring, including later messages in the same chat', () {
     final feed = AlertFeed();
     for (final source in ['chats', 'orders', 'offers', 'website']) {

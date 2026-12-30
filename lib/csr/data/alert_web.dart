@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
@@ -11,17 +12,46 @@ class AlertPlayer {
       _muted = web.window.localStorage.getItem('csr.silent') == 'yes';
     } catch (_) {}
   }
+
+  Timer? _timeout;
+  Completer<bool>? _pending;
+  bool _disposed = false;
+
+  void _finish(Completer<bool> attempt, bool success) {
+    // A late browser response must not complete a newer resume attempt.
+    if (_pending != attempt) return;
+    _timeout?.cancel();
+    _timeout = null;
+    _pending = null;
+    attempt.complete(success);
+  }
+
   Future<bool> unlock() async {
-    if (_muted) return false;
+    if (_muted || _disposed) return false;
+    final pending = _pending;
+    if (pending != null) return pending.future;
+    final attempt = _pending = Completer<bool>();
     try {
       final audio = _audio ??= web.AudioContext();
-      if (!ready) {
-        await audio.resume().toDart.timeout(const Duration(seconds: 2));
+      if (ready) {
+        _finish(attempt, true);
+      } else {
+        // Unlike Future.timeout, this timer can be cancelled at sign-out.
+        _timeout = Timer(
+          const Duration(seconds: 2),
+          () => _finish(attempt, false),
+        );
+        unawaited(
+          audio.resume().toDart.then<void>(
+            (_) => _finish(attempt, ready),
+            onError: (Object _) => _finish(attempt, false),
+          ),
+        );
       }
-      return ready;
     } catch (_) {
-      return false;
+      _finish(attempt, false);
     }
+    return attempt.future;
   }
 
   void mute(bool value) {
@@ -56,6 +86,9 @@ class AlertPlayer {
   }
 
   void dispose() {
+    _disposed = true;
+    final pending = _pending;
+    if (pending != null) _finish(pending, false);
     _audio?.close();
     _audio = null;
   }
