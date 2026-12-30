@@ -12,8 +12,7 @@ import 'package:clicksone_csr_dashboard/features/messages/data/chat_attachments.
 /// Sample data for tests only (the dashboard itself always uses the live
 /// Firestore data). Changes stay in memory.
 class DemoCsrRepository implements CsrRepository {
-  DemoCsrRepository({DateTime? now, this.paymentExpiry = const PaymentExpiry()})
-    : _now = now ?? DateTime.now() {
+  DemoCsrRepository({DateTime? now}) : _now = now ?? DateTime.now() {
     _seed();
     _seedOffers();
   }
@@ -123,9 +122,6 @@ class DemoCsrRepository implements CsrRepository {
     _changed.add(null);
   }
 
-  @override
-  final PaymentExpiry paymentExpiry;
-
   final _revisions = <String, List<OrderRevision>>{};
 
   @override
@@ -173,12 +169,6 @@ class DemoCsrRepository implements CsrRepository {
   Future<void> remindPayment(CsrOrder order) async => _update(
     order.id,
     (order) => order.copyWith(lastReminderAt: DateTime.now()),
-  );
-
-  @override
-  Future<void> cancelExpired(CsrOrder order) async => _update(
-    order.id,
-    (order) => order.copyWith(status: OrderStatus.cancelled),
   );
 
   @override

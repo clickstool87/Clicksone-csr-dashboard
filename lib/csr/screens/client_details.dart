@@ -6,6 +6,7 @@ import '../data/payment_policy.dart';
 import 'csr_shell.dart';
 import 'csr_widgets.dart';
 import 'order_revisions.dart';
+import 'gateway_summary.dart';
 
 /// The open client's details on the right: their orders with Clicksone,
 /// who they are, and the services they have running now.
@@ -17,8 +18,6 @@ class ClientDetails extends StatelessWidget {
     required this.onMarkPaid,
     required this.onDeliver,
     required this.onRemind,
-    required this.onCancelExpired,
-    required this.paymentExpiry,
     required this.revisions,
     this.onClose,
     super.key,
@@ -30,8 +29,6 @@ class ClientDetails extends StatelessWidget {
   final ValueChanged<CsrOrder> onMarkPaid;
   final ValueChanged<CsrOrder> onDeliver;
   final ValueChanged<CsrOrder> onRemind;
-  final ValueChanged<CsrOrder> onCancelExpired;
-  final PaymentExpiry paymentExpiry;
   final Stream<List<OrderRevision>> Function(String orderId) revisions;
 
   /// When the details are shown on demand: hides them again.
@@ -138,8 +135,6 @@ class ClientDetails extends StatelessWidget {
                 onMarkPaid: onMarkPaid,
                 onDeliver: onDeliver,
                 onRemind: onRemind,
-                onCancelExpired: onCancelExpired,
-                paymentExpiry: paymentExpiry,
                 revisions: revisions,
               ),
             for (final offer in acceptedOffers) _OfferTile(offer: offer),
@@ -302,8 +297,6 @@ class _OrderTile extends StatelessWidget {
     required this.onMarkPaid,
     required this.onDeliver,
     required this.onRemind,
-    required this.onCancelExpired,
-    required this.paymentExpiry,
     required this.revisions,
   });
 
@@ -312,8 +305,6 @@ class _OrderTile extends StatelessWidget {
   final ValueChanged<CsrOrder> onMarkPaid;
   final ValueChanged<CsrOrder> onDeliver;
   final ValueChanged<CsrOrder> onRemind;
-  final ValueChanged<CsrOrder> onCancelExpired;
-  final PaymentExpiry paymentExpiry;
   final Stream<List<OrderRevision>> Function(String orderId) revisions;
 
   static const _small = TextStyle(
@@ -373,7 +364,7 @@ class _OrderTile extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${order.order.number} · \$${order.order.price}',
+                    '${order.order.number} · ${order.order.formattedPrice}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -384,13 +375,18 @@ class _OrderTile extends StatelessWidget {
                 ],
               ),
             ),
-            StatusMenu(
-              order: order,
-              onChanged: (status) => onSetStatus(order, status),
-            ),
+            if (order.order.paymentLocked)
+              StatusChip(order.order.status)
+            else
+              StatusMenu(
+                order: order,
+                onChanged: (status) => onSetStatus(order, status),
+              ),
           ],
         ),
-        if (order.order.awaitsPayment) ...[
+        if (order.order.gateway != null)
+          GatewaySummary(order.order)
+        else if (order.order.awaitsPayment) ...[
           const SizedBox(height: 8),
           Row(
             children: [
@@ -431,26 +427,16 @@ class _OrderTile extends StatelessWidget {
                   style: _small,
                 ),
               ),
-              if (paymentExpiry.isExpired(order.order))
-                TextButton(
-                  key: ValueKey('cancel-expired-${order.id}'),
-                  onPressed: () => onCancelExpired(order),
-                  child: const Text(
-                    'Cancel expired order',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                )
-              else
-                TextButton(
-                  key: ValueKey('remind-${order.id}'),
-                  onPressed: canRemind(order.order)
-                      ? () => onRemind(order)
-                      : null,
-                  child: const Text(
-                    'Send reminder',
-                    style: TextStyle(fontSize: 12),
-                  ),
+              TextButton(
+                key: ValueKey('remind-${order.id}'),
+                onPressed: canRemind(order.order)
+                    ? () => onRemind(order)
+                    : null,
+                child: const Text(
+                  'Send reminder',
+                  style: TextStyle(fontSize: 12),
                 ),
+              ),
             ],
           ),
         ],
@@ -459,7 +445,8 @@ class _OrderTile extends StatelessWidget {
           Row(
             children: [
               Expanded(child: Text(_progress, style: _small)),
-              if (order.order.status == OrderStatus.inProgress)
+              if (order.order.status == OrderStatus.inProgress &&
+                  !order.order.paymentLocked)
                 FilledButton(
                   key: ValueKey('deliver-${order.id}'),
                   onPressed: () => onDeliver(order),

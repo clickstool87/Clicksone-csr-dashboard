@@ -4,12 +4,17 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../data/csr_models.dart';
+import '../data/alert_feed.dart';
+import '../data/alert_stub.dart'
+    if (dart.library.js_interop) '../data/alert_web.dart';
+import '../data/website_inquiries.dart';
 import '../data/csr_repository.dart';
 import '../data/notice_dismissals.dart';
 import '../data/payment_policy.dart';
 import 'chat_panel.dart';
 import 'client_details.dart';
 import 'client_list.dart';
+import 'payments_view.dart';
 import 'csr_widgets.dart';
 import 'notification_bell.dart';
 
@@ -124,7 +129,17 @@ class CsrData {
             offer: offer,
           ),
       for (final order in orders)
-        if (order.order.paymentRequested)
+        if (order.order.gateway?.review == true)
+          TeamNotice(
+            id: 'review-${order.id}',
+            userId: order.userId,
+            conversationId: order.order.conversationId,
+            title: 'Payment review · ${client(order.userId).name}',
+            body: '${order.order.number} · ${order.order.formattedPrice}',
+            payment: true,
+            at: order.order.paidAt ?? order.order.createdAt,
+          )
+        else if (order.order.gateway == null && order.order.paymentRequested)
           TeamNotice(
             id: 'payment-${order.id}',
             userId: order.userId,
@@ -187,11 +202,35 @@ class CsrShell extends StatefulWidget {
 }
 
 class _CsrShellState extends State<CsrShell> {
+  final _player = AlertPlayer();
+  final _feed = AlertFeed();
+  WebsiteInquiries? _website;
+  List<TeamNotice> _inquiries = const [];
+  void _signal(String source, Iterable<String> events) {
+    if (_feed.update(source, events)) _player.play();
+  }
+
+  Future<void> _enable({bool preview = false}) async {
+    if (!preview && (_player.ready || _player.muted)) return;
+    final ready = await _player.unlock();
+    if (!mounted) return;
+    setState(() {});
+    if (preview && ready) _player.play();
+    if (preview && !ready) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Allow audio in this browser and try again.'),
+        ),
+      );
+    }
+  }
+
   String? _client;
   String? _chat;
 
   /// Medium screens hide the details until asked for.
   bool _detailsOpen = false;
+  bool _paymentsOpen = false;
 
   List<CsrOrder> _orders = const [];
   List<CsrConversation> _conversations = const [];
@@ -280,6 +319,21 @@ class _CsrShellState extends State<CsrShell> {
 
     void quiet(Object _) {}
 
+    if (repository is FirestoreCsrRepository &&
+        const bool.fromEnvironment('CSR_WEBSITE_INQUIRIES')) {
+      _website = WebsiteInquiries(repository.db);
+      _subscriptions.add(
+        _website!.watch().listen(
+          (items) {
+            _signal('website', items.map((n) => n.id));
+            setState(() => _inquiries = items);
+          },
+          onError: (Object _) => setState(
+            () => _error = 'Website inquiries unavailable. Check team access.',
+          ),
+        ),
+      );
+    }
     // Nothing arrives when someone stops typing: hide "Typing..." in time.
     _typingClock = Timer.periodic(const Duration(seconds: 1), (_) {
       final typing = _conversations.any((chat) => chat.clientTyping);
@@ -291,6 +345,12 @@ class _CsrShellState extends State<CsrShell> {
         repository.orders().listen(
           (orders) => setState(() {
             _orders = orders;
+            _signal(
+              'orders',
+              _data.notices
+                  .where((n) => !n.id.startsWith('chat-') && n.offer == null)
+                  .map((n) => n.id),
+            );
             _loaded.add('orders');
           }),
           onError: failed,
@@ -300,6 +360,15 @@ class _CsrShellState extends State<CsrShell> {
         repository.conversations().listen(
           (list) => setState(() {
             _conversations = list;
+            _signal(
+              'chats',
+              list
+                  .where((c) => c.needsReply || c.unreadForTeam > 0)
+                  .map(
+                    (c) =>
+                        '${c.id}:${c.lastMessageAt?.microsecondsSinceEpoch ?? c.lastMessage}',
+                  ),
+            );
             _typingShown = list.any((chat) => chat.clientTyping);
             _loaded.add('chats');
           }),
@@ -314,7 +383,13 @@ class _CsrShellState extends State<CsrShell> {
       )
       ..add(
         repository.offers().listen(
-          (offers) => setState(() => _offers = offers),
+          (offers) => setState(() {
+            _offers = offers;
+            _signal(
+              'offers',
+              _data.notices.where((n) => n.offer != null).map((n) => n.id),
+            );
+          }),
           onError: quiet,
         ),
       )
@@ -334,6 +409,7 @@ class _CsrShellState extends State<CsrShell> {
 
   @override
   void dispose() {
+    _player.dispose();
     _typingClock.cancel();
     for (final subscription in _subscriptions) {
       subscription.cancel();
@@ -355,6 +431,7 @@ class _CsrShellState extends State<CsrShell> {
     final chats = _data.chatsOf(uid);
     final unread = chats.where((c) => c.unreadForTeam > 0).firstOrNull;
     setState(() {
+      _paymentsOpen = false;
       _client = uid;
       _chat = chat ?? unread?.id ?? chats.firstOrNull?.id;
     });
@@ -367,6 +444,34 @@ class _CsrShellState extends State<CsrShell> {
   }
 
   Future<void> _openNotice(TeamNotice notice) async {
+    if (notice.inquiryId != null) {
+      final seen = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(notice.title),
+          content: SingleChildScrollView(child: SelectableText(notice.body)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Mark as read'),
+            ),
+          ],
+        ),
+      );
+      if (seen == true && mounted) {
+        try {
+          await _website!.markSeen(notice.inquiryId!);
+        } catch (_) {
+          if (mounted)
+            setState(() => _error = 'Could not mark inquiry as read.');
+        }
+      }
+      return;
+    }
     _openClient(notice.userId, chat: notice.conversationId);
     final offer = notice.offer;
     if (offer != null) {
@@ -454,23 +559,6 @@ class _CsrShellState extends State<CsrShell> {
     failed: 'Could not send the reminder.',
   );
 
-  Future<void> _cancelExpired(CsrOrder order) async {
-    final sure = await _confirm(
-      title: 'Cancel expired order?',
-      text:
-          '${order.order.serviceTitle} (${order.order.number}) was not paid in '
-          'time. Check that no payment has arrived. The client is told.',
-      yes: 'Cancel order',
-      key: 'cancel-expired-confirm',
-    );
-    if (!sure) return;
-    await _run(
-      () => widget.repository.cancelExpired(order),
-      done: '${order.order.number} is cancelled. The client has been notified.',
-      failed: 'Could not cancel the order.',
-    );
-  }
-
   Future<void> _markPaid(CsrOrder order) async {
     final sure = await showDialog<bool>(
       context: context,
@@ -540,8 +628,7 @@ class _CsrShellState extends State<CsrShell> {
             onMarkPaid: _markPaid,
             onDeliver: _deliver,
             onRemind: _remind,
-            onCancelExpired: _cancelExpired,
-            paymentExpiry: widget.repository.paymentExpiry,
+
             revisions: widget.repository.revisions,
             onClose: detailsColumn
                 ? null
@@ -578,6 +665,16 @@ class _CsrShellState extends State<CsrShell> {
     final Widget body;
     if (!data.loaded && _error == null) {
       body = const Center(child: CircularProgressIndicator());
+    } else if (_paymentsOpen) {
+      body = PaymentsView(
+        orders: data.orders,
+        client: data.client,
+        onClose: () => setState(() => _paymentsOpen = false),
+        onOpen: (c) {
+          _detailsOpen = true;
+          _openClient(c.userId, chat: c.order.conversationId);
+        },
+      );
     } else if (phone) {
       body = client == null
           ? list
@@ -596,30 +693,66 @@ class _CsrShellState extends State<CsrShell> {
       );
     }
 
+    final soundOn = !_player.muted && _player.ready;
     return Scaffold(
       backgroundColor: const Color(0xFFF6F4FB),
-      body: SafeArea(
-        child: Column(
-          children: [
-            _TopBar(
-              member: widget.member,
-              notices: data.notices.where(_showsNotice).toList(),
-              onClearNotices: _clearNotices,
-              onOpenNotice: _openNotice,
-              onSignOut: widget.onSignOut,
-            ),
-            if (_error != null)
-              MaterialBanner(
-                content: Text(_error!),
-                actions: [
-                  TextButton(
-                    onPressed: () => setState(() => _error = null),
-                    child: const Text('Dismiss'),
+      body: Listener(
+        onPointerUp: (_) => _enable(),
+        child: SafeArea(
+          child: Column(
+            children: [
+              _TopBar(
+                member: widget.member,
+                onPayments: () =>
+                    setState(() => _paymentsOpen = !_paymentsOpen),
+                onClearNotices: _clearNotices,
+                notices:
+                    [
+                        ...data.notices,
+                        ..._inquiries,
+                      ].where(_showsNotice).toList()
+                      ..sort((a, b) => b.eventAt.compareTo(a.eventAt)),
+                sound: IconButton(
+                  key: const ValueKey('csr-sound'),
+                  tooltip: _player.muted || !_player.ready
+                      ? 'Enable and test notification sound'
+                      : 'Mute notifications · hold to test',
+                  icon: Icon(
+                    _player.muted
+                        ? Icons.volume_off
+                        : _player.ready
+                        ? Icons.volume_up
+                        : Icons.volume_mute,
                   ),
-                ],
+                  onLongPress: () {
+                    _player.mute(false);
+                    _enable(preview: true);
+                  },
+                  onPressed: () {
+                    if (soundOn) {
+                      setState(() => _player.mute(true));
+                    } else {
+                      _player.mute(false);
+                      _enable(preview: true);
+                    }
+                  },
+                ),
+                onOpenNotice: _openNotice,
+                onSignOut: widget.onSignOut,
               ),
-            Expanded(child: body),
-          ],
+              if (_error != null)
+                MaterialBanner(
+                  content: Text(_error!),
+                  actions: [
+                    TextButton(
+                      onPressed: () => setState(() => _error = null),
+                      child: const Text('Dismiss'),
+                    ),
+                  ],
+                ),
+              Expanded(child: body),
+            ],
+          ),
         ),
       ),
     );
@@ -666,21 +799,27 @@ class _Empty extends StatelessWidget {
 class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.member,
+    required this.onPayments,
     required this.notices,
+    required this.sound,
     required this.onOpenNotice,
     required this.onClearNotices,
     required this.onSignOut,
   });
 
   final CsrMember member;
+  final VoidCallback onPayments;
   final List<TeamNotice> notices;
+  final Widget sound;
   final ValueChanged<TeamNotice> onOpenNotice;
   final VoidCallback onClearNotices;
   final Future<void> Function() onSignOut;
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(20, 10, 12, 10),
+    padding: MediaQuery.sizeOf(context).width < 400
+        ? const EdgeInsets.symmetric(horizontal: 4, vertical: 10)
+        : const EdgeInsets.fromLTRB(20, 10, 12, 10),
     decoration: const BoxDecoration(
       color: Colors.white,
       border: Border(bottom: BorderSide(color: Color(0xFFEDE8F8))),
@@ -709,6 +848,19 @@ class _TopBar extends StatelessWidget {
             ],
           ),
         ),
+        if (MediaQuery.sizeOf(context).width >= 760)
+          TextButton.icon(
+            onPressed: onPayments,
+            icon: const Icon(Icons.credit_card),
+            label: const Text('Payments'),
+          )
+        else
+          IconButton(
+            onPressed: onPayments,
+            tooltip: 'Payments',
+            icon: const Icon(Icons.credit_card),
+          ),
+        sound,
         NotificationBell(
           notices: notices,
           onOpen: onOpenNotice,

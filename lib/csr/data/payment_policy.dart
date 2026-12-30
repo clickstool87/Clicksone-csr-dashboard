@@ -19,32 +19,9 @@ const reminderGap = Duration(hours: 24);
 /// Whether the team may send a payment reminder for [order] now.
 bool canRemind(ServiceOrder order, {DateTime? now}) {
   final last = order.lastReminderAt;
-  return order.awaitsPayment &&
+  return order.gateway == null &&
+      order.awaitsPayment &&
       (last == null || (now ?? DateTime.now()).difference(last) >= reminderGap);
-}
-
-/// How long a client has to pay for an accepted offer. Off (0 days) unless
-/// the build sets `PAYMENT_EXPIRY_DAYS`. Nothing is ever cancelled by
-/// itself: when it is on, a CSR gets a "Cancel expired order" button.
-/// This is not the offer's own expiry (the time to accept it).
-class PaymentExpiry {
-  const PaymentExpiry({
-    this.days = const int.fromEnvironment('PAYMENT_EXPIRY_DAYS'),
-  });
-
-  final int days;
-
-  bool get enabled => days > 0;
-
-  /// Unpaid past the deadline. Never for an order that is paid or moving, or
-  /// where the client asked to pay and a payment may be on its way.
-  bool isExpired(ServiceOrder order, {DateTime? now}) {
-    if (!enabled || !order.awaitsPayment) return false;
-    if (order.isPaid || order.paymentRequested) return false;
-    final deadline =
-        order.paymentDueAt ?? order.createdAt.add(Duration(days: days));
-    return (now ?? DateTime.now()).isAfter(deadline);
-  }
 }
 
 /// Where automatic payment reminders can be plugged in later. They need a

@@ -53,6 +53,8 @@ class ServiceOrder {
     required this.createdAt,
     this.conversationId,
     this.isDemo = false,
+    this.currency = 'USD',
+    this.gateway,
     this.paymentStatus,
     this.offerId,
     this.revisions,
@@ -86,6 +88,10 @@ class ServiceOrder {
         conversationId: (data['conversationId'] as String?)?.isNotEmpty == true
             ? data['conversationId'] as String
             : null,
+        currency: data['currency'] as String? ?? 'USD',
+        gateway: data['paymentFlowVersion'] == 1 && data['offerId'] != null
+            ? GatewayDetails.fromMap(data)
+            : null,
         paymentStatus: data['paymentStatus'] as String?,
         offerId: data['offerId'] as String?,
         revisions: (data['revisions'] as num?)?.toInt(),
@@ -111,6 +117,11 @@ class ServiceOrder {
   final String packageName;
   final String packageDetails;
   final int price;
+  final String currency;
+  final GatewayDetails? gateway;
+  bool get paymentLocked =>
+      gateway != null && (awaitsPayment || !isPaid || gateway!.review);
+
   final String deliveryTime;
   final String requirements;
   final OrderStatus status;
@@ -194,7 +205,8 @@ class ServiceOrder {
   List<OrderStatus> get steps =>
       offerId == null ? OrderStatus.steps : OrderStatus.offerSteps;
 
-  String get formattedPrice => '\$$price';
+  String get formattedPrice =>
+      currency == 'USD' ? '\$$price' : '$currency $price';
 
   /// Short number shown to the customer, e.g. "#A1B2C3".
   String get number =>
@@ -222,6 +234,8 @@ class ServiceOrder {
     packageName: packageName,
     packageDetails: packageDetails,
     price: price,
+    currency: currency,
+    gateway: gateway,
     deliveryTime: deliveryTime,
     requirements: requirements,
     status: status ?? this.status,
@@ -279,4 +293,21 @@ String formatOrderDate(DateTime date) {
   final minute = date.minute.toString().padLeft(2, '0');
   final period = date.hour >= 12 ? 'PM' : 'AM';
   return '${date.day} ${_months[date.month - 1]} ${date.year}, $hour:$minute $period';
+}
+
+/// Present only for custom orders enrolled by the payment backend.
+class GatewayDetails {
+  GatewayDetails.fromMap(Map<String, dynamic> data)
+    : provider = data['paymentProvider'] as String?,
+      transaction = data['paymentTransactionId'] as String?,
+      firstDue = dateFrom(data['firstReminderDueAt']),
+      firstSent = dateFrom(data['firstReminderAt']),
+      nextReminder = dateFrom(data['paymentNextActionAt']),
+      cancelledAt = dateFrom(data['cancelledAt']),
+      refundedAt = dateFrom(data['refundedAt']),
+      reason = data['cancellationReason'] as String?,
+      review = data['paymentReviewRequired'] == true;
+  final String? provider, transaction, reason;
+  final DateTime? firstDue, firstSent, nextReminder, cancelledAt, refundedAt;
+  final bool review;
 }

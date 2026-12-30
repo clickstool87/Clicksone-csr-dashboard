@@ -56,16 +56,16 @@ class StatusMenu extends StatelessWidget {
   final CsrOrder order;
   final ValueChanged<OrderStatus> onChanged;
 
-  /// An order awaiting payment starts with "Mark as paid", so here it can
-  /// only be cancelled; other orders never go back to awaiting payment. A
-  /// custom offer's order that is completed or cancelled stays that way.
-  List<OrderStatus> get _choices => order.order.awaitsPayment
-      ? const [OrderStatus.awaitingPayment, OrderStatus.cancelled]
+  List<OrderStatus> get _choices =>
+      order.order.awaitsPayment || order.order.status == OrderStatus.cancelled
+      ? [order.order.status]
       : order.order.isCustom && order.order.isFinished
       ? [order.order.status]
       : [
           for (final status in OrderStatus.values)
-            if (status != OrderStatus.awaitingPayment) status,
+            if (status != OrderStatus.awaitingPayment &&
+                status != OrderStatus.cancelled)
+              status,
         ];
 
   @override

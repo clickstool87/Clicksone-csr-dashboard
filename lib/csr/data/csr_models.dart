@@ -313,6 +313,7 @@ class TeamNotice {
     this.revision = false,
     this.completed,
     this.sourceAt,
+    this.inquiryId,
   });
 
   final String id;
@@ -339,4 +340,5 @@ class TeamNotice {
 
   /// The order the client just completed by accepting its delivery.
   final CsrOrder? completed;
+  final String? inquiryId;
 }

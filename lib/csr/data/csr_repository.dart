@@ -32,12 +32,6 @@ abstract class CsrRepository {
   /// Reminds the client to pay, at most once every [reminderGap].
   Future<void> remindPayment(CsrOrder order);
 
-  /// How long clients have to pay; off unless the build turns it on.
-  PaymentExpiry get paymentExpiry;
-
-  /// Cancels an order that was not paid in time (see [paymentExpiry]).
-  Future<void> cancelExpired(CsrOrder order);
-
   /// What the client asked to change on an order, newest first.
   Stream<List<OrderRevision>> revisions(String orderId);
 
@@ -144,7 +138,7 @@ class FirestoreCsrRepository implements CsrRepository {
     this.db,
     this.member, {
     this.auth,
-    this.paymentExpiry = const PaymentExpiry(),
+
     this.reminders = const NoReminderSchedule(),
   });
 
@@ -153,9 +147,6 @@ class FirestoreCsrRepository implements CsrRepository {
 
   /// Sends invite emails; null in tests.
   final FirebaseAuth? auth;
-
-  @override
-  final PaymentExpiry paymentExpiry;
 
   /// Automatic payment reminders, once there is a server for them.
   final ReminderSchedule reminders;
@@ -268,9 +259,11 @@ class FirestoreCsrRepository implements CsrRepository {
     await _change(
       order,
       check: (fresh) {
-        if (fresh.status != order.order.status ||
+        if (fresh.paymentLocked ||
+            fresh.status != order.order.status ||
             fresh.status == status ||
-            (fresh.awaitsPayment && status != OrderStatus.cancelled) ||
+            fresh.awaitsPayment ||
+            status == OrderStatus.cancelled ||
             (fresh.isCustom && fresh.isFinished) ||
             (fresh.isCustom &&
                 status == OrderStatus.delivered &&
@@ -298,7 +291,6 @@ class FirestoreCsrRepository implements CsrRepository {
                   'revision ($left left).';
       },
     );
-    if (status == OrderStatus.cancelled) await reminders.stop(order.id);
   }
 
   @override
@@ -306,7 +298,9 @@ class FirestoreCsrRepository implements CsrRepository {
     await _change(
       order,
       check: (fresh) {
-        if (!fresh.awaitsPayment) throw const OrderChangedException();
+        if (fresh.gateway != null || !fresh.awaitsPayment) {
+          throw const OrderChangedException();
+        }
       },
       fields: (_) => {
         'status': OrderStatus.inProgress.value,
@@ -328,7 +322,9 @@ class FirestoreCsrRepository implements CsrRepository {
     await _change(
       order,
       check: (fresh) {
-        if (!fresh.awaitsPayment) throw const OrderChangedException();
+        if (fresh.gateway != null || !fresh.awaitsPayment) {
+          throw const OrderChangedException();
+        }
         if (!canRemind(fresh)) throw const ReminderTooSoonException();
       },
       fields: (_) => {'lastReminderAt': FieldValue.serverTimestamp()},
@@ -339,24 +335,6 @@ class FirestoreCsrRepository implements CsrRepository {
           'paid.',
     );
     await reminders.reminded(order.order);
-  }
-
-  @override
-  Future<void> cancelExpired(CsrOrder order) async {
-    await _change(
-      order,
-      check: (fresh) {
-        if (!paymentExpiry.isExpired(fresh)) {
-          throw const OrderChangedException();
-        }
-      },
-      fields: (_) => {'status': OrderStatus.cancelled.value},
-      title: 'Order cancelled',
-      body: (fresh) =>
-          'Your ${fresh.serviceTitle} order ${fresh.number} was cancelled '
-          'because it was not paid in time.',
-    );
-    await reminders.stop(order.id);
   }
 
   @override

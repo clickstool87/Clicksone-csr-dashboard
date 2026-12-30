@@ -43,7 +43,11 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('status-custom-1')));
     await tester.pumpAndSettle();
     final choices = find.byType(PopupMenuItem<OrderStatus>);
-    expect(choices, findsNWidgets(2));
+    expect(choices, findsOneWidget);
+    expect(
+      tester.widget<PopupMenuItem<OrderStatus>>(choices).value,
+      OrderStatus.awaitingPayment,
+    );
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 

@@ -71,42 +71,6 @@ void main() {
     });
   });
 
-  group('Payment expiry', () {
-    final old = {
-      'status': 'awaiting_payment',
-      'paymentStatus': 'unpaid',
-      'createdAt': DateTime(2020),
-    };
-
-    test('is off unless the build turns it on', () {
-      expect(const PaymentExpiry().enabled, isFalse);
-      expect(const PaymentExpiry().isExpired(_order(old).order), isFalse);
-    });
-
-    test('never covers paid, moving or payment-requested orders', () {
-      const policy = PaymentExpiry(days: 3);
-      expect(policy.isExpired(_order(old).order), isTrue);
-      expect(
-        policy.isExpired(_order({...old, 'createdAt': DateTime.now()}).order),
-        isFalse,
-      );
-      expect(
-        policy.isExpired(_order({...old, 'paymentStatus': 'requested'}).order),
-        isFalse,
-      );
-      expect(
-        policy.isExpired(_order({...old, 'paymentStatus': 'paid'}).order),
-        isFalse,
-      );
-      for (final status in ['in_progress', 'delivered', 'completed']) {
-        expect(
-          policy.isExpired(_order({...old, 'status': status}).order),
-          isFalse,
-        );
-      }
-    });
-  });
-
   group('Live data', () {
     late FakeFirebaseFirestore db;
     late FirestoreCsrRepository repository;
@@ -233,36 +197,18 @@ void main() {
       );
     });
 
-    test('an expired order is only cancelled when the policy is on', () async {
+    test('CSR cannot cancel overdue orders or notify cancellation', () async {
       final order = await save({
         'status': 'awaiting_payment',
         'paymentStatus': 'unpaid',
-        'createdAt': DateTime(2020),
       });
       await expectLater(
-        repository.cancelExpired(order),
+        repository.setStatus(order, OrderStatus.cancelled),
         throwsA(isA<OrderChangedException>()),
       );
-      final strict = FirestoreCsrRepository(
-        db,
-        repository.member,
-        paymentExpiry: const PaymentExpiry(days: 3),
-      );
-      // The client asks to pay just before: the order stays.
-      await db.collection('orders').doc('o1').update({
-        'paymentStatus': 'requested',
-      });
-      await expectLater(
-        strict.cancelExpired(order),
-        throwsA(isA<OrderChangedException>()),
-      );
-      await db.collection('orders').doc('o1').update({
-        'paymentStatus': 'unpaid',
-      });
-      await strict.cancelExpired(order);
-      expect((await saved())['status'], 'cancelled');
+      expect((await saved())['status'], 'awaiting_payment');
+      expect(await notices(), isEmpty);
     });
-
     test('revision requests are read newest first', () async {
       for (final n in [1, 2]) {
         await db
@@ -351,37 +297,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Last reminder: Just now'), findsOneWidget);
     expect(tester.widget<TextButton>(button).onPressed, isNull);
-  });
-
-  testWidgets('Expiry on: the CSR can cancel an expired order', (tester) async {
-    tester.view.physicalSize = const Size(1400, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final repository = DemoCsrRepository(
-      paymentExpiry: const PaymentExpiry(days: 3),
-    );
-    await tester.pumpWidget(
-      CsrApp(auth: DemoCsrAuth(), repositoryFor: (_) => repository),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('csr-sign-in')));
-    await tester.pumpAndSettle();
-    repository.addOrder(
-      _order({
-        'offerId': 'custom-1',
-        'status': 'awaiting_payment',
-        'paymentStatus': 'unpaid',
-        'createdAt': DateTime(2020),
-      }),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('client-demo-ayesha')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('cancel-expired-custom-1')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('cancel-expired-confirm')));
-    await tester.pumpAndSettle();
-    final order = (await repository.orders().first).first;
-    expect(order.order.status, OrderStatus.cancelled);
   });
 }
