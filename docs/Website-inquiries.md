@@ -17,8 +17,7 @@ for the shared ClicksOne Firebase project, pending website implementation.
    as a chat, to prevent duplicate notifications.
 4. Keep CSR open. Click the speaker to enable/test alerts, or hold to
    preview. Click again to mute. A new unread inquiry appears in the bell.
-   Open it and select Mark as read to acknowledge it for the whole team.
-   Closing without acknowledgment keeps it available.
+   Opening the inquiry automatically marks it as read for the team.
 5. Joint test with an internal submission. Check the bell and sound once,
    refresh without replay, and verify acknowledgment across two staff sessions.
    Browser audio requires interaction and an unmuted tab/device. This is an

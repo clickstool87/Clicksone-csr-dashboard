@@ -248,7 +248,8 @@ class _CsrShellState extends State<CsrShell> {
 
   bool _showsNotice(TeamNotice notice) {
     final cutoff = _clearedThrough;
-    return cutoff == null || notice.eventAt.isAfter(cutoff);
+    return (cutoff == null || notice.eventAt.isAfter(cutoff)) &&
+        !_dismissals.wasOpened(notice.id, notice.eventAt);
   }
 
   Future<void> _clearNotices() async {
@@ -304,6 +305,7 @@ class _CsrShellState extends State<CsrShell> {
     );
     try {
       _clearedThrough = _dismissals.read();
+      _dismissals.restoreOpened();
     } on Object {
       // The notification panel is still available without browser storage.
     }
@@ -444,41 +446,41 @@ class _CsrShellState extends State<CsrShell> {
   }
 
   Future<void> _openNotice(TeamNotice notice) async {
-    if (notice.inquiryId != null) {
-      final seen = await showDialog<bool>(
+    final inquiry = notice.inquiryId;
+    if (inquiry != null) {
+      final dialog = showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(notice.title),
           content: SingleChildScrollView(child: SelectableText(notice.body)),
           actions: [
-            TextButton(
+            FilledButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('Close'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Mark as read'),
             ),
           ],
         ),
       );
-      if (seen == true && mounted) {
-        try {
-          await _website!.markSeen(notice.inquiryId!);
-        } catch (_) {
-          if (mounted)
-            setState(() => _error = 'Could not mark inquiry as read.');
+      // Firestore immediately removes this inquiry from the unread stream.
+      // On failure its local write rolls back and the agent can retry.
+      try {
+        await _website!.markSeen(inquiry);
+      } catch (_) {
+        if (mounted) {
+          setState(() => _error = 'Could not mark inquiry as read.');
         }
       }
+      await dialog;
       return;
     }
+    _dismissals.open(notice.id, notice.eventAt);
     _openClient(notice.userId, chat: notice.conversationId);
     final offer = notice.offer;
     if (offer != null) {
       try {
         await widget.repository.markOfferSeen(offer);
       } on Exception {
-        // The bell keeps it until next time.
+        // The local read receipt still applies in this browser.
       }
     }
     final completed = notice.completed;
@@ -486,7 +488,7 @@ class _CsrShellState extends State<CsrShell> {
       try {
         await widget.repository.markCompletionSeen(completed);
       } on Exception {
-        // The bell keeps it until next time.
+        // The local read receipt still applies in this browser.
       }
     }
   }

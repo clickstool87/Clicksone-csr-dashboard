@@ -56,6 +56,71 @@ CsrOrder _payment(String id, DateTime at) => CsrOrder(
 
 void main() {
   test(
+    'Opening one event survives reload and allows a new event with the same ID',
+    () {
+      NoticeDismissals store(String account) =>
+          NoticeDismissals(projectId: 'test-read', accountId: account)
+            ..restoreOpened();
+      final at = DateTime.utc(2026);
+      store('one').open('chat-1', at);
+      expect(store('one').wasOpened('chat-1', at), isTrue);
+      expect(
+        store('one').wasOpened('chat-1', at.add(const Duration(seconds: 1))),
+        isFalse,
+      );
+      expect(store('two').wasOpened('chat-1', at), isFalse);
+    },
+  );
+
+  testWidgets(
+    'Opening an alert removes only that item and decrements the badge',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repo = DemoCsrRepository();
+      final auth = _Remembered('read-one');
+      await tester.pumpWidget(CsrApp(auth: auth, repositoryFor: (_) => repo));
+      await tester.pumpAndSettle();
+      int count() => int.parse(
+        (tester
+                    .widget<Badge>(
+                      find.descendant(
+                        of: find.byKey(bell),
+                        matching: find.byType(Badge),
+                      ),
+                    )
+                    .label!
+                as Text)
+            .data!,
+      );
+      Future<void> tap(String key) async {
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pumpAndSettle();
+      }
+
+      final before = count();
+      await tap('csr-bell');
+      expect(count(), before);
+      await tap('notice-chat-co2');
+      expect(count(), before - 1);
+      expect(
+        (await repo.conversations().first)
+            .firstWhere((c) => c.id == 'co2')
+            .needsReply,
+        isTrue,
+      );
+      await tap('csr-bell');
+      expect(find.byKey(const ValueKey('notice-chat-co2')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('notice-offer-demo-offer-0')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
     'Dismissal cutoff is scoped by project and account and never moves backwards',
     () {
       final base = DateTime(2026, 12, 1);
