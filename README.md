@@ -14,8 +14,7 @@ a CSR does here shows in the client's app straight away.
 
 ## What it does
 
-- **Sign-in**: the one Clicksone Gmail account, with Google or an emailed
-  sign-in link. The browser stays signed in. Any other account is signed
+- **Sign-in**: the one Clicksone Gmail account, with its email and password. The browser stays signed in. Any other account is signed
   straight out.
 - **One page**: clients on the left (latest message first, unread counts,
   search), the open chat in the middle and the client's details on the
@@ -74,11 +73,11 @@ When it is time to deploy:
 
 1. In the Firebase console, open Authentication > Settings > Authorized
    domains and add `clicksone.com` (and `www.clicksone.com` if the site
-   answers there). **Google sign-in and email links do not work on the new
+   answers there). **Sign-in links do not work on the new
    address until this is done.**
 2. Upload the *contents* of `build/web/` to `public_html/team/`, including the
    hidden `.htaccess` file. Leave the rest of `public_html` alone.
-3. Open https://clicksone.com/team/ and sign in both ways.
+3. Open https://clicksone.com/team/ and sign in.
 
 `.htaccess` affects only the `team` folder: it keeps the website's rewrite
 rules out of it and makes browsers check for new versions. For another

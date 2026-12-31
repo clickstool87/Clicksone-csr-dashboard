@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app/theme.dart';
 import 'data/csr_auth.dart';
@@ -125,45 +126,62 @@ class CsrLoginScreen extends StatefulWidget {
 }
 
 class _CsrLoginScreenState extends State<CsrLoginScreen> {
-  bool _busy = false;
-  late String? _error = widget.initialError;
-  String? _info;
+  static final _emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 
-  Future<void> _google() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-      _info = null;
-    });
-    try {
-      final member = await widget.auth.signInWithGoogle();
-      widget.onSignedIn(member);
-    } on Object catch (error) {
-      if (mounted) setState(() => _error = csrSignInError(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+
+  bool _busy = false;
+  bool _showPassword = false;
+  String? _emailError;
+  String? _passwordError;
+  late String? _error = widget.initialError;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
+    super.dispose();
   }
 
-  Future<void> _emailLink() async {
+  Future<void> _submit() async {
     if (_busy) return;
+    final email = _email.text.trim();
+    final emailError = email.isEmpty
+        ? 'Email is required'
+        : _emailPattern.hasMatch(email)
+        ? null
+        : 'Enter a valid email address';
+    final passwordError = _password.text.isEmpty
+        ? 'Password is required'
+        : null;
+    final valid = emailError == null && passwordError == null;
     setState(() {
-      _busy = true;
+      _emailError = emailError;
+      _passwordError = passwordError;
       _error = null;
-      _info = null;
+      _busy = valid;
     });
+    if (!valid) {
+      (emailError != null ? _emailFocus : _passwordFocus).requestFocus();
+      return;
+    }
     try {
-      await widget.auth.sendSignInLink();
-      if (mounted) {
-        setState(
-          () => _info =
-              'A sign-in link is on its way to the Clicksone Gmail. Open it '
-              'in this browser and the dashboard opens.',
-        );
-      }
+      final member = await widget.auth.signInWithPassword(
+        email,
+        _password.text,
+      );
+      TextInput.finishAutofillContext();
+      if (mounted) widget.onSignedIn(member);
     } on Object catch (error) {
-      if (mounted) setState(() => _error = csrSignInError(error));
+      if (mounted) {
+        setState(() => _error = csrSignInError(error));
+        _passwordFocus.requestFocus();
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -171,181 +189,329 @@ class _CsrLoginScreenState extends State<CsrLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 860;
-    final form = Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!wide) ...[
-                const _Logo(dark: false),
-                const SizedBox(height: 28),
-              ],
-              const Text(
-                'Team sign in',
-                style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Sign in once with the Clicksone Gmail. This browser stays '
-                'signed in, so next time the dashboard opens straight away.',
-                style: TextStyle(color: ClicksoneColors.mutedText),
-              ),
-              const SizedBox(height: 28),
-              SizedBox(
-                height: 52,
-                child: FilledButton.icon(
-                  key: const ValueKey('csr-sign-in'),
-                  onPressed: _busy ? null : _google,
-                  style: FilledButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+    final compact = MediaQuery.sizeOf(context).width < 480;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F2FC),
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment(-0.85, -0.85),
+            radius: 0.9,
+            colors: [Color(0xFFD8C1FA), Color(0x00D8C1FA)],
+          ),
+        ),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(0.9, 0.9),
+              radius: 0.9,
+              colors: [Color(0xFFEFC9F6), Color(0x00EFC9F6)],
+            ),
+          ),
+          child: Center(
+            child: SingleChildScrollView(
+              // Keeps the card's shadow whole.
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.all(16),
+              child: Container(
+                key: const ValueKey('csr-login-card'),
+                constraints: const BoxConstraints(maxWidth: 420),
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 24 : 40,
+                  vertical: compact ? 32 : 38,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: const Color(0xFFEAE4F3)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x2E4B2A7B),
+                      blurRadius: 48,
+                      offset: Offset(0, 16),
                     ),
-                  ),
-                  icon: _busy
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text(
-                          'G',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 18,
-                          ),
-                        ),
-                  label: const Text('Continue with Google'),
+                  ],
                 ),
+                child: AutofillGroup(child: _form()),
               ),
-              ...[
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 50,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('csr-email-link'),
-                    onPressed: _busy ? null : _emailLink,
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    icon: const Icon(Icons.mail_outline),
-                    label: const Text('Email me a sign-in link'),
-                  ),
-                ),
-              ],
-              if (_info != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  _info!,
-                  key: const ValueKey('csr-info'),
-                  style: const TextStyle(color: Color(0xFF2F7D57)),
-                ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  _error!,
-                  key: const ValueKey('csr-error'),
-                  style: const TextStyle(color: Color(0xFFD64545)),
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
     );
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: wide
-          ? Row(
-              children: [
-                const Expanded(child: _BrandPanel()),
-                Expanded(child: form),
-              ],
-            )
-          : form,
-    );
   }
-}
 
-class _BrandPanel extends StatelessWidget {
-  const _BrandPanel();
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: const BoxDecoration(
-      gradient: RadialGradient(
-        center: Alignment(-0.4, -0.6),
-        radius: 1.4,
-        colors: [Color(0xFF60449B), Color(0xFF3A2870), Color(0xFF100D20)],
-        stops: [0, 0.5, 1],
+  Widget _form() => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Center(
+        child: Image.asset(
+          'assets/brand/clicksone-wordmark.png',
+          width: 170,
+          fit: BoxFit.contain,
+          semanticLabel: 'ClicksOne',
+        ),
       ),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(48),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _Logo(dark: true),
-          const Spacer(),
-          const Text(
-            'Every client.\nEvery project.\nOne place.',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 40,
-              height: 1.15,
-              fontWeight: FontWeight.w800,
+      const SizedBox(height: 24),
+      Semantics(
+        header: true,
+        child: const Text(
+          'Team Login',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.black,
+            fontSize: 36,
+            height: 1.2,
+            letterSpacing: -0.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+      const Text(
+        'Sign in to your CSR dashboard.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: Color(0xFF706B7B), fontSize: 14.5),
+      ),
+      const SizedBox(height: 32),
+      _LoginField(
+        fieldKey: const ValueKey('csr-email'),
+        label: 'Email',
+        hint: 'Enter your email',
+        controller: _email,
+        focusNode: _emailFocus,
+        error: _emailError,
+        readOnly: _busy,
+        autofocus: true,
+        keyboardType: TextInputType.emailAddress,
+        textInputAction: TextInputAction.next,
+        autofillHints: const [AutofillHints.username, AutofillHints.email],
+        onChanged: () => setState(() => _emailError = null),
+        onSubmitted: () {
+          if (_password.text.isNotEmpty) _submit();
+        },
+      ),
+      const SizedBox(height: 22),
+      _LoginField(
+        fieldKey: const ValueKey('csr-password'),
+        label: 'Password',
+        hint: 'Enter your password',
+        controller: _password,
+        focusNode: _passwordFocus,
+        error: _passwordError,
+        readOnly: _busy,
+        obscure: !_showPassword,
+        keyboardType: TextInputType.visiblePassword,
+        textInputAction: TextInputAction.done,
+        autofillHints: const [AutofillHints.password],
+        onChanged: () => setState(() => _passwordError = null),
+        onSubmitted: _submit,
+        suffix: TextButton(
+          key: const ValueKey('csr-show-password'),
+          onPressed: () => setState(() => _showPassword = !_showPassword),
+          style: TextButton.styleFrom(
+            foregroundColor: _loginPurple,
+            textStyle: const TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 16),
-          Text(
-            'Reply to chats, move orders along and keep clients updated: '
-            'it all shows in their Clicksone app right away.',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.75),
-              fontSize: 15,
-              height: 1.5,
+          child: Text(
+            _showPassword ? 'Hide' : 'Show',
+            semanticsLabel: _showPassword ? 'Hide password' : 'Show password',
+          ),
+        ),
+      ),
+      if (_error != null) ...[
+        const SizedBox(height: 18),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            _error!,
+            key: const ValueKey('csr-error'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: _loginError, fontSize: 14),
+          ),
+        ),
+      ],
+      const SizedBox(height: 26),
+      DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          gradient: LinearGradient(
+            colors: _busy
+                ? const [Color(0xFFA47DE8), Color(0xFFC07CE2)]
+                : const [Color(0xFF6D28D9), Color(0xFF9A24CF)],
+          ),
+        ),
+        child: FilledButton(
+          key: const ValueKey('csr-sign-in'),
+          onPressed: _busy ? null : _submit,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(50),
+            visualDensity: VisualDensity.standard,
+            backgroundColor: Colors.transparent,
+            disabledBackgroundColor: Colors.transparent,
+            foregroundColor: Colors.white,
+            shadowColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            textStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
             ),
           ),
-        ],
+          child: _busy
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: Colors.white,
+                    semanticsLabel: 'Signing in',
+                  ),
+                )
+              : const Text('Sign In'),
+        ),
       ),
-    ),
+    ],
   );
 }
 
-class _Logo extends StatelessWidget {
-  const _Logo({required this.dark});
+const _loginPurple = Color(0xFF8526D3);
+const _loginError = Color(0xFFC93636);
 
-  final bool dark;
+/// A labelled input of the login card, with its error underneath.
+class _LoginField extends StatelessWidget {
+  const _LoginField({
+    required this.fieldKey,
+    required this.label,
+    required this.hint,
+    required this.controller,
+    required this.focusNode,
+    required this.error,
+    required this.readOnly,
+    required this.keyboardType,
+    required this.textInputAction,
+    required this.autofillHints,
+    required this.onChanged,
+    required this.onSubmitted,
+    this.obscure = false,
+    this.autofocus = false,
+    this.suffix,
+  });
+
+  final Key fieldKey;
+  final String label;
+  final String hint;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String? error;
+  final bool readOnly;
+  final TextInputType keyboardType;
+  final TextInputAction textInputAction;
+  final List<String> autofillHints;
+  final VoidCallback onChanged;
+  final VoidCallback onSubmitted;
+  final bool obscure;
+  final bool autofocus;
+  final Widget? suffix;
+
+  OutlineInputBorder _border(Color color, [double width = 1]) =>
+      OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: color, width: width),
+      );
 
   @override
-  Widget build(BuildContext context) => Row(
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Image.asset(
-          'assets/brand/clicksone-emblem.png',
-          width: 38,
-          height: 38,
-          errorBuilder: (_, _, _) => const Icon(Icons.support_agent),
+      ExcludeSemantics(
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: Colors.black,
+            fontSize: 15.5,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
-      const SizedBox(width: 10),
-      Text(
-        'Clicksone CSR',
-        style: TextStyle(
-          color: dark ? Colors.white : ClicksoneColors.text,
-          fontSize: 18,
-          fontWeight: FontWeight.w800,
+      const SizedBox(height: 9),
+      ListenableBuilder(
+        listenable: focusNode,
+        builder: (context, child) => DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              if (focusNode.hasFocus)
+                const BoxShadow(color: Color(0x298526D3), spreadRadius: 3),
+            ],
+          ),
+          child: child,
+        ),
+        child: Semantics(
+          label: label,
+          child: TextField(
+            key: fieldKey,
+            controller: controller,
+            focusNode: focusNode,
+            autofocus: autofocus,
+            readOnly: readOnly,
+            obscureText: obscure,
+            autocorrect: false,
+            enableSuggestions: false,
+            keyboardType: keyboardType,
+            textInputAction: textInputAction,
+            autofillHints: autofillHints,
+            onChanged: (_) => onChanged(),
+            onSubmitted: (_) => onSubmitted(),
+            style: const TextStyle(color: Colors.black, fontSize: 15),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: const TextStyle(
+                color: Color(0xFF77727F),
+                fontSize: 15,
+              ),
+              filled: true,
+              fillColor: WidgetStateColor.resolveWith(
+                (states) => states.contains(WidgetState.focused)
+                    ? Colors.white
+                    : const Color(0xFFFAF9FC),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 15,
+                vertical: 15,
+              ),
+              enabledBorder: _border(
+                error == null ? const Color(0xFFDAD6E1) : _loginError,
+              ),
+              focusedBorder: _border(
+                error == null ? _loginPurple : _loginError,
+                1.5,
+              ),
+              suffixIcon: suffix == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: suffix,
+                    ),
+              suffixIconConstraints: const BoxConstraints(minHeight: 40),
+            ),
+          ),
         ),
       ),
+      if (error != null) ...[
+        const SizedBox(height: 6),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            error!,
+            style: const TextStyle(color: _loginError, fontSize: 13),
+          ),
+        ),
+      ],
     ],
   );
 }

@@ -50,6 +50,11 @@ void main() {
       CsrApp(auth: DemoCsrAuth(), repositoryFor: (_) => repository),
     );
     await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('csr-email')),
+      'team@example.org',
+    );
+    await tester.enterText(find.byKey(const ValueKey('csr-password')), 'pw');
     await tester.tap(find.byKey(const ValueKey('csr-sign-in')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('client-demo-ayesha')));

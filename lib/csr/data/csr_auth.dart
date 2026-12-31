@@ -31,12 +31,15 @@ bool canOpenCsrDashboard({
   required Map<String, dynamic>? team,
 }) => emailVerified && team?['role'] == 'admin' && team?['active'] == true;
 
-/// Signs the team in with the one Clicksone Gmail account: with Google, or
-/// with a sign-in link emailed to it. The browser stays signed in, so the
+/// Signs the team in with the one Clicksone Gmail account and its password
+/// (Google and emailed sign-in links still work, but have no button). The browser stays signed in, so the
 /// dashboard opens straight away next time. Only the admin account in
 /// `team/{uid}` gets in; anyone else is signed straight out again.
 abstract class CsrAuth {
   Future<CsrMember?> current();
+
+  /// Signs in with the team account's email and password.
+  Future<CsrMember> signInWithPassword(String email, String password);
 
   /// Signs in with Google (pick the Clicksone Gmail).
   Future<CsrMember> signInWithGoogle();
@@ -109,6 +112,21 @@ class FirebaseCsrAuth implements CsrAuth {
   }
 
   @override
+  Future<CsrMember> signInWithPassword(String email, String password) async {
+    final credential = await auth.signInWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+    try {
+      return await _member(credential.user!);
+    } on Object {
+      // Never keep a session whose access could not be confirmed.
+      if (auth.currentUser?.uid == credential.user?.uid) await auth.signOut();
+      rethrow;
+    }
+  }
+
+  @override
   Future<CsrMember> signInWithGoogle() async {
     final provider = GoogleAuthProvider()
       ..setCustomParameters({
@@ -151,17 +169,25 @@ String csrSignInError(Object error) {
   if (error is NotTeamMember) {
     return error.toString();
   }
-  if (error is FirebaseAuthException) {
+  if (error is FirebaseException) {
     return switch (error.code) {
+      'invalid-credential' ||
+      'invalid-login-credentials' ||
+      'wrong-password' ||
+      'user-not-found' => 'Email or password is incorrect.',
+      'invalid-email' => 'Enter a valid email address.',
+      'user-disabled' => 'This account has been disabled.',
       'popup-closed-by-user' ||
       'cancelled-popup-request' => 'Sign-in was closed. Please try again.',
       'popup-blocked' =>
         'The browser blocked the Google window. Allow pop-ups for this '
             'site, or use the email link instead.',
       'too-many-requests' => 'Too many tries. Please wait a minute.',
-      'network-request-failed' => 'No internet connection.',
+      'network-request-failed' ||
+      'unavailable' => 'No internet connection. Please check it and try again.',
       'invalid-action-code' || 'expired-action-code' =>
-        'This sign-in link was already used or has expired. Send a new one.',
+        'This sign-in link was already used or has expired. Sign in with '
+            'your email and password.',
       _ => 'Could not sign in. Please try again.',
     };
   }

@@ -781,6 +781,10 @@ class DemoCsrAuth implements CsrAuth {
   Future<CsrMember?> current() async => null;
 
   @override
+  Future<CsrMember> signInWithPassword(String email, String password) =>
+      signInWithGoogle();
+
+  @override
   Future<CsrMember> signInWithGoogle() async => _member;
 
   @override

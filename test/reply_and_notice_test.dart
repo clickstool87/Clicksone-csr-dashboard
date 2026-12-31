@@ -240,6 +240,11 @@ void main() {
       await tap(find.byKey(const ValueKey('csr-sign-out')));
       final signout = find.widgetWithText(FilledButton, 'Sign out');
       if (signout.evaluate().isNotEmpty) await tap(signout);
+      await tester.enterText(
+        find.byKey(const ValueKey('csr-email')),
+        'team@example.org',
+      );
+      await tester.enterText(find.byKey(const ValueKey('csr-password')), 'pw');
       await tap(find.byKey(const ValueKey('csr-sign-in')));
       expect(badgeVisible(), isFalse);
 

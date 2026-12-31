@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:clicksone_csr_dashboard/csr/csr_app.dart';
 import 'package:clicksone_csr_dashboard/csr/data/csr_auth.dart';
 import 'support/demo_data.dart';
@@ -11,6 +14,10 @@ import 'package:flutter_test/flutter_test.dart';
 class _Refused implements CsrAuth {
   @override
   Future<CsrMember?> current() async => null;
+
+  @override
+  Future<CsrMember> signInWithPassword(String email, String password) =>
+      signInWithGoogle();
 
   @override
   Future<CsrMember> signInWithGoogle() async => throw const NotTeamMember();
@@ -36,6 +43,30 @@ class _Remembered extends _Refused {
   );
 }
 
+/// Answers when the test says so.
+class _Slow extends _Refused {
+  int calls = 0;
+  (String, String)? sent;
+  Completer<CsrMember> answer = Completer();
+
+  @override
+  Future<CsrMember> signInWithPassword(String email, String password) {
+    calls++;
+    sent = (email, password);
+    return answer.future;
+  }
+}
+
+Future<void> submitLogin(WidgetTester tester) async {
+  await tester.enterText(
+    find.byKey(const ValueKey('csr-email')),
+    'team@example.org',
+  );
+  await tester.enterText(find.byKey(const ValueKey('csr-password')), 'pw');
+  await tester.tap(find.byKey(const ValueKey('csr-sign-in')));
+  await tester.pumpAndSettle();
+}
+
 Future<DemoCsrRepository> openDemo(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1400, 900);
   tester.view.devicePixelRatio = 1;
@@ -45,8 +76,7 @@ Future<DemoCsrRepository> openDemo(WidgetTester tester) async {
     CsrApp(auth: DemoCsrAuth(), repositoryFor: (_) => repository),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.byKey(const ValueKey('csr-sign-in')));
-  await tester.pumpAndSettle();
+  await submitLogin(tester);
   return repository;
 }
 
@@ -63,20 +93,128 @@ void main() {
     expect(find.text('Overview'), findsNothing);
   });
 
-  testWidgets('Any other Google account cannot get in', (tester) async {
+  testWidgets('Any other account cannot get in', (tester) async {
     await tester.pumpWidget(
       CsrApp(auth: _Refused(), repositoryFor: (_) => DemoCsrRepository()),
     );
     await tester.pumpAndSettle();
-    // Only the two ways in: Google, or a link emailed to the Clicksone Gmail.
-    expect(find.text('Continue with Google'), findsOneWidget);
-    expect(find.byKey(const ValueKey('csr-email-link')), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('csr-sign-in')));
-    await tester.pumpAndSettle();
+    await submitLogin(tester);
     expect(find.textContaining('Only the Clicksone Gmail'), findsOneWidget);
-    expect(find.text('Overview'), findsNothing);
+    expect(find.text('Clients'), findsNothing);
   });
+
+  testWidgets('The login checks both fields and shows or hides the password', (
+    tester,
+  ) async {
+    final auth = _Slow();
+    await tester.pumpWidget(
+      CsrApp(auth: auth, repositoryFor: (_) => DemoCsrRepository()),
+    );
+    await tester.pumpAndSettle();
+    final button = find.byKey(const ValueKey('csr-sign-in'));
+    final email = find.byKey(const ValueKey('csr-email'));
+    final password = find.byKey(const ValueKey('csr-password'));
+    bool hidden() => tester.widget<TextField>(password).obscureText;
+
+    // Only the email and password: none of the old buttons or texts.
+    for (final old in ['Google', 'link', 'Every client', 'Authorized']) {
+      expect(find.textContaining(old), findsNothing);
+    }
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Email is required'), findsOneWidget);
+    expect(find.text('Password is required'), findsOneWidget);
+
+    await tester.enterText(email, 'not-an-email');
+    await tester.enterText(password, 'secret');
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a valid email address'), findsOneWidget);
+    expect(find.text('Password is required'), findsNothing);
+    expect(auth.calls, 0);
+
+    expect(hidden(), isTrue);
+    await tester.tap(find.text('Show'));
+    await tester.pump();
+    expect(hidden(), isFalse);
+    await tester.tap(find.text('Hide'));
+    await tester.pump();
+    expect(hidden(), isTrue);
+  });
+
+  testWidgets('Enter signs in once; a failure can be tried again', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final auth = _Slow();
+    await tester.pumpWidget(
+      CsrApp(auth: auth, repositoryFor: (_) => DemoCsrRepository()),
+    );
+    await tester.pumpAndSettle();
+    final button = find.byKey(const ValueKey('csr-sign-in'));
+    await tester.enterText(
+      find.byKey(const ValueKey('csr-email')),
+      ' team@example.org ',
+    );
+    await tester.enterText(find.byKey(const ValueKey('csr-password')), ' pw ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.tap(button, warnIfMissed: false);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(auth.calls, 1);
+    // The email is trimmed; a password may start or end with a space.
+    expect(auth.sent, ('team@example.org', ' pw '));
+
+    auth.answer.completeError(FirebaseAuthException(code: 'wrong-password'));
+    await tester.pumpAndSettle();
+    expect(find.text('Email or password is incorrect.'), findsOneWidget);
+
+    // Ready to type the password again.
+    final field = find.byKey(const ValueKey('csr-password'));
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+
+    auth.answer = Completer();
+    await tester.tap(button);
+    await tester.pump();
+    expect(find.text('Email or password is incorrect.'), findsNothing);
+    auth.answer.complete(await DemoCsrAuth().signInWithGoogle());
+    await tester.pumpAndSettle();
+    expect(find.text('Clients'), findsOneWidget);
+  });
+
+  for (final width in [320.0, 375.0, 390.0, 768.0, 1024.0, 1440.0, 1920.0]) {
+    testWidgets('The login card is centred and fits at $width px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, width < 768 ? 640 : 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        CsrApp(auth: _Refused(), repositoryFor: (_) => DemoCsrRepository()),
+      );
+      await tester.pumpAndSettle();
+      final card = tester.getRect(find.byKey(const ValueKey('csr-login-card')));
+      expect(card.center.dx, closeTo(width / 2, 0.5));
+      expect(card.left, greaterThanOrEqualTo(16));
+      final logo = tester.getSize(find.byType(Image));
+      expect(logo.width, 170);
+      final scroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(SingleChildScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(scroll.position.maxScrollExtent, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('Signed in before: the dashboard opens straight away', (
     tester,
@@ -90,18 +228,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Clients'), findsOneWidget);
     expect(find.text('Team'), findsNothing);
-  });
-
-  testWidgets('The sign-in link is sent to the Clicksone Gmail', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      CsrApp(auth: _Refused(), repositoryFor: (_) => DemoCsrRepository()),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('csr-email-link')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('csr-info')), findsOneWidget);
   });
 
   testWidgets('A CSR replies to a client chat', (tester) async {
@@ -220,8 +346,7 @@ void main() {
       CsrApp(auth: DemoCsrAuth(), repositoryFor: (_) => DemoCsrRepository()),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('csr-sign-in')));
-    await tester.pumpAndSettle();
+    await submitLogin(tester);
     await tester.tap(find.byKey(const ValueKey('client-demo-sara')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('reply-field')), findsOneWidget);
