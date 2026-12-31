@@ -35,13 +35,20 @@ void main() {
     expect(await inbox.watch().first, isEmpty);
     await inbox.collection.doc('abc').set({
       'name': 'Visitor',
+      'createdAt': DateTime.now(),
       'message': 'Question',
       'teamSeen': false,
       'email': 'a@example.org',
     });
     final notice = (await inbox.watch().first).single;
-    expect(notice.body, 'Question\na@example.org');
-    await inbox.markSeen(notice.inquiryId!);
-    expect(await inbox.watch().first, isEmpty);
+    expect(notice.message, 'Question');
+    expect(notice.unread, isTrue);
+    expect(notice.reply!.scheme, 'mailto');
+    await inbox.markSeen(notice.id);
+    final read = (await inbox.watch().first).single;
+    expect(read.unread, isFalse);
+    expect(read.contacted, isFalse);
+    await inbox.markContacted(read.id);
+    expect((await inbox.watch().first).single.contacted, isTrue);
   });
 }

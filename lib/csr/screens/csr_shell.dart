@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 
 import '../../app/theme.dart';
 import '../data/csr_models.dart';
@@ -17,6 +18,7 @@ import 'client_list.dart';
 import 'payments_view.dart';
 import 'csr_widgets.dart';
 import 'notification_bell.dart';
+import 'inquiries_button.dart';
 
 /// Everything the page shares: live orders, chats, clients and offers.
 class CsrData {
@@ -205,24 +207,10 @@ class _CsrShellState extends State<CsrShell> {
   final _player = AlertPlayer();
   final _feed = AlertFeed();
   WebsiteInquiries? _website;
-  List<TeamNotice> _inquiries = const [];
+  List<WebsiteInquiry>? _inquiries;
+  bool _inquiryError = false;
   void _signal(String source, Iterable<String> events) {
     if (_feed.update(source, events)) _player.play();
-  }
-
-  Future<void> _enable({bool preview = false}) async {
-    if (!preview && (_player.ready || _player.muted)) return;
-    final ready = await _player.unlock();
-    if (!mounted) return;
-    setState(() {});
-    if (preview && ready) _player.play();
-    if (preview && !ready) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Allow audio in this browser and try again.'),
-        ),
-      );
-    }
   }
 
   String? _client;
@@ -322,18 +310,19 @@ class _CsrShellState extends State<CsrShell> {
     void quiet(Object _) {}
 
     if (repository is FirestoreCsrRepository &&
-        const bool.fromEnvironment('CSR_WEBSITE_INQUIRIES')) {
+        const bool.fromEnvironment(
+          'CSR_WEBSITE_INQUIRIES',
+          defaultValue: true,
+        )) {
       _website = WebsiteInquiries(repository.db);
       _subscriptions.add(
-        _website!.watch().listen(
-          (items) {
-            _signal('website', items.map((n) => n.id));
-            setState(() => _inquiries = items);
-          },
-          onError: (Object _) => setState(
-            () => _error = 'Website inquiries unavailable. Check team access.',
-          ),
-        ),
+        _website!.watch().listen((items) {
+          _signal('website', items.where((n) => n.unread).map((n) => n.id));
+          setState(() {
+            _inquiries = items;
+            _inquiryError = false;
+          });
+        }, onError: (Object _) => setState(() => _inquiryError = true)),
       );
     }
     // Nothing arrives when someone stops typing: hide "Typing..." in time.
@@ -446,33 +435,6 @@ class _CsrShellState extends State<CsrShell> {
   }
 
   Future<void> _openNotice(TeamNotice notice) async {
-    final inquiry = notice.inquiryId;
-    if (inquiry != null) {
-      final dialog = showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(notice.title),
-          content: SingleChildScrollView(child: SelectableText(notice.body)),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
-      );
-      // Firestore immediately removes this inquiry from the unread stream.
-      // On failure its local write rolls back and the agent can retry.
-      try {
-        await _website!.markSeen(inquiry);
-      } catch (_) {
-        if (mounted) {
-          setState(() => _error = 'Could not mark inquiry as read.');
-        }
-      }
-      await dialog;
-      return;
-    }
     _dismissals.open(notice.id, notice.eventAt);
     _openClient(notice.userId, chat: notice.conversationId);
     final offer = notice.offer;
@@ -695,11 +657,10 @@ class _CsrShellState extends State<CsrShell> {
       );
     }
 
-    final soundOn = !_player.muted && _player.ready;
     return Scaffold(
       backgroundColor: const Color(0xFFF6F4FB),
       body: Listener(
-        onPointerUp: (_) => _enable(),
+        onPointerUp: (_) => _player.unlock(),
         child: SafeArea(
           child: Column(
             children: [
@@ -708,36 +669,24 @@ class _CsrShellState extends State<CsrShell> {
                 onPayments: () =>
                     setState(() => _paymentsOpen = !_paymentsOpen),
                 onClearNotices: _clearNotices,
-                notices:
-                    [
-                        ...data.notices,
-                        ..._inquiries,
-                      ].where(_showsNotice).toList()
-                      ..sort((a, b) => b.eventAt.compareTo(a.eventAt)),
-                sound: IconButton(
-                  key: const ValueKey('csr-sound'),
-                  tooltip: _player.muted || !_player.ready
-                      ? 'Enable and test notification sound'
-                      : 'Mute notifications · hold to test',
-                  icon: Icon(
-                    _player.muted
-                        ? Icons.volume_off
-                        : _player.ready
-                        ? Icons.volume_up
-                        : Icons.volume_mute,
-                  ),
-                  onLongPress: () {
-                    _player.mute(false);
-                    _enable(preview: true);
-                  },
-                  onPressed: () {
-                    if (soundOn) {
-                      setState(() => _player.mute(true));
-                    } else {
-                      _player.mute(false);
-                      _enable(preview: true);
-                    }
-                  },
+                notices: data.notices.where(_showsNotice).toList(),
+                inquiries: InquiriesButton(
+                  demoNames:
+                      kDebugMode &&
+                          kIsWeb &&
+                          Uri.base.host == 'localhost' &&
+                          Uri.base.queryParameters['demoInquiries'] == '1'
+                      ? _clients.values
+                            .where((c) => c.uid != widget.member.uid)
+                            .map((c) => c.name.trim())
+                            .where((n) => n.isNotEmpty && n != 'Client')
+                            .toSet()
+                            .take(3)
+                            .toList()
+                      : const [],
+                  items: _inquiries,
+                  repository: _website,
+                  failed: _inquiryError,
                 ),
                 onOpenNotice: _openNotice,
                 onSignOut: widget.onSignOut,
@@ -803,7 +752,7 @@ class _TopBar extends StatelessWidget {
     required this.member,
     required this.onPayments,
     required this.notices,
-    required this.sound,
+    required this.inquiries,
     required this.onOpenNotice,
     required this.onClearNotices,
     required this.onSignOut,
@@ -812,7 +761,7 @@ class _TopBar extends StatelessWidget {
   final CsrMember member;
   final VoidCallback onPayments;
   final List<TeamNotice> notices;
-  final Widget sound;
+  final Widget inquiries;
   final ValueChanged<TeamNotice> onOpenNotice;
   final VoidCallback onClearNotices;
   final Future<void> Function() onSignOut;
@@ -862,7 +811,7 @@ class _TopBar extends StatelessWidget {
             tooltip: 'Payments',
             icon: const Icon(Icons.credit_card),
           ),
-        sound,
+        inquiries,
         NotificationBell(
           notices: notices,
           onOpen: onOpenNotice,

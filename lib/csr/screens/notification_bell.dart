@@ -196,7 +196,6 @@ class NotificationBell extends StatelessWidget {
   }
 
   static String _category(TeamNotice notice) {
-    if (notice.inquiryId != null) return 'Website inquiry';
     if (notice.payment) return 'Payment';
     if (notice.revision) return 'Revision';
     if (notice.completed != null) return 'Delivery';
@@ -205,7 +204,6 @@ class NotificationBell extends StatelessWidget {
   }
 
   static IconData _icon(TeamNotice notice) => switch (notice.offer?.status) {
-    _ when notice.inquiryId != null => Icons.language_rounded,
     _ when notice.payment => Icons.credit_card_outlined,
     _ when notice.revision => Icons.edit_note_outlined,
     _ when notice.completed != null => OrderStatus.completed.icon,
