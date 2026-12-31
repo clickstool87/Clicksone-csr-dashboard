@@ -157,7 +157,7 @@ class _InquiriesButtonState extends State<InquiriesButton> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const Text(
-                            'Website enquiries',
+                            'Website Enquiries',
                             style: TextStyle(
                               fontSize: 18,
                               letterSpacing: -0.4,
@@ -446,6 +446,18 @@ class _InquiriesButtonState extends State<InquiriesButton> {
                             fontWeight: FontWeight.w600,
                             color: ClicksoneColors.purple,
                             fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          [
+                            if (item.at != null)
+                              formatOrderDate(item.at!.toLocal()),
+                            item.unread ? 'Unread' : 'Read',
+                          ].join(' · '),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF6B637C),
                           ),
                         ),
                         if (!open && item.message.isNotEmpty) ...[

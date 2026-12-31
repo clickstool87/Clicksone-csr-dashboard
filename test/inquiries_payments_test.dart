@@ -23,6 +23,8 @@ void main() {
       ),
     );
     Future<void> tap(Finder f) async {
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
       await t.tap(f);
       await t.pumpAndSettle();
     }
@@ -39,6 +41,35 @@ void main() {
     expect((await repo.collection.get()).docs, isEmpty);
   });
 
+  testWidgets('Empty, loading and denied enquiry states', (t) async {
+    final repo = WebsiteInquiries(FakeFirebaseFirestore());
+    Future<void> show(List<WebsiteInquiry>? items, {bool failed = false}) =>
+        t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: InquiriesButton(
+                items: items,
+                repository: repo,
+                failed: failed,
+              ),
+            ),
+          ),
+        );
+    await show(const []);
+    await t.tap(find.byTooltip('Enquiries'));
+    await t.pumpAndSettle();
+    expect(find.text('No website enquiries yet'), findsOneWidget);
+    await show(null);
+    await t.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await show(null, failed: true);
+    await t.pump();
+    expect(
+      find.text('Website enquiries unavailable. Check team access.'),
+      findsOneWidget,
+    );
+  });
+
   for (final width in [320.0, 1200.0]) {
     testWidgets('Standalone inquiry inbox at $width', (t) async {
       t.view.physicalSize = Size(width, 780);
@@ -51,7 +82,8 @@ void main() {
         'service': 'Design',
         'message': 'Question',
         'teamSeen': false,
-        'createdAt': DateTime.now(),
+        'phone': '+44 20 7946 0000',
+        'createdAt': DateTime(2026, 3, 5, 9, 7),
       });
       await t.pumpWidget(
         MaterialApp(
@@ -76,16 +108,20 @@ void main() {
       await tap(
         width < 820 ? find.byTooltip('Enquiries') : find.text('Enquiries'),
       );
+      expect(find.text('Website Enquiries'), findsOneWidget);
       await tap(find.text('New (1)'));
+      expect(find.text('5 Mar 2026, 9:07 AM · Unread'), findsOneWidget);
       await tap(find.text('Visitor'));
       expect(find.text('Reply by email'), findsOneWidget);
+      expect(find.text('5 Mar 2026, 9:07 AM · Read'), findsOneWidget);
+      expect(find.text('hello@example.org · +44 20 7946 0000'), findsOneWidget);
       expect((await db.collection.doc('a').get()).data()!['teamSeen'], true);
       await tap(find.text('Mark contacted'));
       expect(find.text('New (0)'), findsOneWidget);
       await tap(find.text('Contacted'));
       expect(find.text('✓ Contacted'), findsOneWidget);
       await tap(find.byTooltip('Close enquiries'));
-      expect(find.text('Website enquiries'), findsNothing);
+      expect(find.text('Website Enquiries'), findsNothing);
       expect(t.takeException(), isNull);
     });
     testWidgets('Payment filters and details at $width', (t) async {
